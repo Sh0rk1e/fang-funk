@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0e0b1f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FANG &amp; FUNK" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230e0b1f'/><text x='50%25' y='56%25' dominant-baseline='middle' text-anchor='middle' font-size='38' fill='%23ffde3b'>⚡</text></svg>" />
+  <title>FANG &amp; FUNK — Web Rhythm Battle</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Chakra+Petch:wght@500;600;700&family=Rubik:wght@500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gameCanvas"></canvas>
+    <div class="crt-vignette" aria-hidden="true"></div>
+
+    <!-- Drag-and-drop audio indicator -->
+    <div id="dropOverlay" class="drop-overlay hidden">
+      <div class="drop-card">
+        <div class="drop-icon">🎵</div>
+        <strong>DROP YOUR AUDIO FILE</strong>
+        <span>MP3 / WAV / OGG / M4A — Auto-chart &amp; play instantly!</span>
+      </div>
+    </div>
+
+    <!-- TOP HUD (gameplay) -->
+    <div id="hudTop" class="hud-top hidden">
+      <div class="hud-song-badge">
+        <span id="hudTrackName" class="hud-track-name">NEON FANG</span>
+        <span id="hudDiffBadge" class="hud-diff-badge">NORMAL</span>
+        <span id="hudRateBadge" class="hud-rate-badge hidden">1.25×</span>
+        <span id="hudSetBadge" class="hud-set-badge hidden">SET 1/4</span>
+        <span id="hudBotBadge" class="hud-bot-badge hidden">BOTPLAY</span>
+      </div>
+
+      <div class="hud-right-controls">
+        <div class="hud-speed-pill" title="Song Speed ([ slower, ] faster)">
+          <button id="btnSpeedDown" class="speed-step-btn" aria-label="Slower">−</button>
+          <span id="hudSpeedVal">1.0×</span>
+          <button id="btnSpeedUp" class="speed-step-btn" aria-label="Faster">+</button>
+        </div>
+        <div class="hud-fever-pill" id="hudFeverPill" title="Press SPACE when full!">
+          <span class="fever-label">FEVER</span>
+          <div class="fever-bar-track">
+            <div id="feverBarFill" class="fever-bar-fill"></div>
+          </div>
+          <span id="feverKeyHint" class="fever-key hidden">SPACE</span>
+        </div>
+        <button id="btnPause" class="icon-btn" title="Pause (ESC / P)" aria-label="Pause">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+            <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+            <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- BOTTOM HEALTH & STATS HUD (gameplay) -->
+    <div id="hudBottom" class="hud-bottom hidden">
+      <div class="health-wrap">
+        <div class="health-bar-frame">
+          <div id="healthFillOpp" class="health-fill-opp"></div>
+          <div id="healthFillPlayer" class="health-fill-player"></div>
+          <div id="healthDivider" class="health-divider">
+            <div id="iconOpp" class="health-icon opp-icon"></div>
+            <div id="iconPlayer" class="health-icon player-icon"></div>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div id="songProgressFill" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div class="hud-stats-line">
+        <span>SCORE <strong id="statScore">0</strong></span>
+        <span class="dot">•</span>
+        <span>MISS <strong id="statMiss">0</strong></span>
+        <span class="dot">•</span>
+        <span>ACC <strong id="statAcc">100.0%</strong></span>
+        <span class="dot">•</span>
+        <span>RANK <strong id="statRank">S+</strong></span>
+        <span class="dot">•</span>
+        <span>COMBO <strong id="statCombo">0</strong></span>
+      </div>
+
+      <div id="touchControls" class="touch-controls hidden">
+        <button class="touch-lane" data-lane="0">◀</button>
+        <button class="touch-lane" data-lane="1">▼</button>
+        <button class="touch-lane" data-lane="2">▲</button>
+        <button class="touch-lane" data-lane="3">▶</button>
+      </div>
+    </div>
+
+    <!-- TITLE SCREEN -->
+    <section id="screenTitle" class="overlay-screen">
+      <div class="title-container">
+        <div class="title-eyebrow">ARCADE RHYTHM BATTLE • v2.0</div>
+        <h1 class="game-logo">
+          <span class="logo-top">FANG</span>
+          <span class="logo-amp">&amp;</span>
+          <span class="logo-bot">FUNK</span>
+        </h1>
+        <p class="title-tagline">Drop your own MP3s. Dodge hazard mines. Out-sing the beasts.</p>
+
+        <div class="title-actions">
+          <div class="title-primary-row">
+            <button id="btnPlayMenu" class="btn btn-primary btn-xl">PLAY</button>
+            <button id="btnOpenModsTitle" class="btn btn-accent btn-lg">📁 MODS</button>
+          </div>
+          <div class="title-sub-actions">
+            <button id="btnTitleImport" class="btn btn-secondary">+ YOUR SONG</button>
+            <button id="btnTitleFnf" class="btn btn-secondary">FNF LOADER</button>
+            <button id="btnOpenEditor" class="btn btn-secondary">CHART EDITOR</button>
+            <button id="btnOpenTrophies" class="btn btn-secondary">TROPHIES</button>
+            <button id="btnOpenSettings" class="btn btn-secondary">SETTINGS</button>
+          </div>
+        </div>
+
+        <div class="key-hint-bar">
+          <span><kbd>D</kbd><kbd>F</kbd><kbd>J</kbd><kbd>K</kbd> / <kbd>←</kbd><kbd>↓</kbd><kbd>↑</kbd><kbd>→</kbd></span>
+          <span class="sep">|</span>
+          <span><kbd>SPACE</kbd> Fever</span>
+          <span class="sep">|</span>
+          <span>Drag &amp; drop any MP3/WAV/OGG</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- FREEPLAY / TRACK SELECT -->
+    <section id="screenSelect" class="overlay-screen hidden">
+      <div class="panel-header">
+        <button id="btnBackTitle" class="btn btn-ghost">← BACK</button>
+        <h2>SELECT BATTLE</h2>
+        <div class="diff-switcher" role="group" aria-label="Difficulty">
+          <button class="diff-btn" data-diff="easy">EASY</button>
+          <button class="diff-btn active" data-diff="normal">NORMAL</button>
+          <button class="diff-btn" data-diff="hard">HARD</button>
+        </div>
+      </div>
+
+      <!-- Compact Modifiers Strip -->
+      <div class="modifiers-strip">
+        <div class="mod-speed-group">
+          <span class="mod-lbl">SPEED</span>
+          <button class="mod-chip rate-btn" data-rate="0.5">0.5×</button>
+          <button class="mod-chip rate-btn" data-rate="0.75">0.75×</button>
+          <button class="mod-chip rate-btn active" data-rate="1">1.0×</button>
+          <button class="mod-chip rate-btn" data-rate="1.25">1.25×</button>
+          <button class="mod-chip rate-btn" data-rate="1.5">1.5×</button>
+          <button class="mod-chip rate-btn" data-rate="2">2.0×</button>
+        </div>
+        <button class="mod-chip" id="modMirror" title="Flip player lanes left-to-right">MIRROR</button>
+        <button class="mod-chip" id="modRandom" title="Shuffle lane patterns">RANDOM</button>
+        <button class="mod-chip" id="modNoFail" title="Never game over">NO FAIL</button>
+        <button class="mod-chip danger" id="modSudden" title="1 miss = instant fail">1-MISS</button>
+        <button class="mod-chip" id="modMetro" title="Audible beat click">METRONOME</button>
+      </div>
+
+      <div class="select-layout">
+        <div class="track-list-col">
+          <div class="track-list-actions">
+            <button id="btnOpenModsSelect" class="btn btn-accent btn-sm">📁 MODS</button>
+            <button id="btnOpenImportStudio" class="btn btn-secondary btn-sm">🎵 OWN SONG</button>
+            <button id="btnOpenFnfStudio" class="btn btn-primary btn-sm">🎤 FNF PACK</button>
+            <button id="btnStartBattleSet" class="btn btn-ghost btn-sm">🏆 SET</button>
+          </div>
+          <div id="modBanner" class="mod-banner hidden"></div>
+          <div id="trackList" class="track-list"></div>
+        </div>
+
+        <aside class="track-detail-card">
+          <div class="detail-badge-row">
+            <span id="detailGenre" class="chip">ELECTRO FUNK</span>
+            <span id="detailBpm" class="chip chip-dark">112 BPM</span>
+            <span id="detailBossChip" class="chip chip-boss hidden">BOSS</span>
+          </div>
+          <h3 id="detailTitle">NEON FANG</h3>
+          <div id="detailOpponent" class="detail-opp">vs. KAIRO (Cyber-Fox DJ)</div>
+          <p id="detailDesc" class="detail-desc">Funky rooftop warm-up with crisp off-beat stabs and groovy sustain holds.</p>
+
+          <div class="detail-stats">
+            <div class="detail-stat-box">
+              <span class="lbl">BEST SCORE</span>
+              <strong id="detailBestScore">—</strong>
+            </div>
+            <div class="detail-stat-box">
+              <span class="lbl">BEST RANK</span>
+              <strong id="detailBestRank">—</strong>
+            </div>
+            <div class="detail-stat-box">
+              <span class="lbl">NOTES</span>
+              <strong id="detailNotes">—</strong>
+            </div>
+          </div>
+
+          <div class="detail-actions">
+            <button id="btnStartSong" class="btn btn-primary btn-lg">DROP IN ▶</button>
+            <button id="btnDeleteCustom" class="btn btn-ghost btn-sm hidden" title="Remove custom song">🗑</button>
+          </div>
+          <div id="customAudioBar" class="custom-audio-bar hidden">
+            <span id="customAudioLabel">Attach audio for chart</span>
+            <label class="mini-file-btn">
+              LOAD AUDIO
+              <input id="inputImportAudio" type="file" accept="audio/*" hidden />
+            </label>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- IMPORT OWN SONG STUDIO MODAL -->
+    <section id="screenImport" class="overlay-screen modal-dim hidden">
+      <div class="modal-card import-card">
+        <div class="modal-header-line">
+          <h2>IMPORT YOUR SONG</h2>
+          <button id="btnCloseImport" class="icon-btn">✕</button>
+        </div>
+
+        <label id="importDropZone" class="import-drop-zone">
+          <input id="importSongFile" type="file" accept="audio/*" hidden />
+          <strong id="importFileTitle">CLICK OR DROP MP3 / WAV / OGG / M4A</strong>
+          <span id="importFileSub">We auto-detect BPM, peaks, and generate Easy/Normal/Hard charts!</span>
+        </label>
+
+        <canvas id="waveformCanvas" width="520" height="84" class="waveform-canvas"></canvas>
+
+        <div class="import-options-grid">
+          <div class="ed-field">
+            <label>Song Title</label>
+            <input id="impTitle" type="text" placeholder="My Track" />
+          </div>
+          <div class="ed-field">
+            <label>BPM (<span id="impBpmHint">auto</span>)</label>
+            <input id="impBpm" type="number" min="60" max="240" value="120" />
+          </div>
+          <div class="ed-field">
+            <label>Note Density (<span id="impSensLbl">1.0×</span>)</label>
+            <input id="impSens" type="range" min="0.6" max="1.6" step="0.1" value="1.0" />
+          </div>
+          <div class="ed-field">
+            <label>Opponent Beast</label>
+            <select id="impOpp" class="ed-select full">
+              <option value="kairo">Kairo (Cyber-Fox)</option>
+              <option value="bram">Bram (Werewolf)</option>
+              <option value="vex">Vex (Dragon Idol)</option>
+              <option value="sable">Sable (Cyber-Wolf BOSS)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="import-toggles">
+          <label><input id="impCallResp" type="checkbox" checked /> Call &amp; Response</label>
+          <label><input id="impGold" type="checkbox" checked /> Golden Fever Notes</label>
+          <label><input id="impMines" type="checkbox" /> Hazard Mines</label>
+          <label><input id="impSaveLib" type="checkbox" checked /> Save to Browser Library</label>
+        </div>
+
+        <div id="importStatus" class="import-status">Ready to analyze your track.</div>
+
+        <div class="modal-buttons row">
+          <button id="btnCancelImport" class="btn btn-ghost">CANCEL</button>
+          <button id="btnConfirmImport" class="btn btn-primary" disabled>ADD &amp; PLAY ▶</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- FNF / PSYCHENGINE FULL BUNDLE LOADER MODAL -->
+    <section id="screenFnf" class="overlay-screen modal-dim hidden">
+      <div class="modal-card fnf-card">
+        <div class="modal-header-line">
+          <h2>FNF / PSYCHENGINE LOADER</h2>
+          <button id="btnCloseFnf" class="icon-btn">✕</button>
+        </div>
+
+        <label class="import-drop-zone fnf-quick-drop">
+          <input id="fnfBulkFiles" type="file" multiple accept=".json,.xml,.png,.jpg,.jpeg,.webp,.ogg,.mp3,.wav,.m4a" hidden />
+          <strong>QUICK-DROP ENTIRE FNF SONG FILES</strong>
+          <span>Select chart .json + Inst.ogg + Voices.ogg (+ optional BF/Dad .png &amp; .xml sprites &amp; stage .png)</span>
+        </label>
+
+        <div class="fnf-slots-grid">
+          <label class="fnf-slot">
+            <span class="slot-lbl">Chart (.json)</span>
+            <strong id="fnfSlotChart">Not selected</strong>
+            <input id="fnfInputChart" type="file" accept=".json" hidden />
+          </label>
+          <label class="fnf-slot">
+            <span class="slot-lbl">Inst Audio (Inst.ogg/mp3)</span>
+            <strong id="fnfSlotInst">Not selected</strong>
+            <input id="fnfInputInst" type="file" accept="audio/*" hidden />
+          </label>
+          <label class="fnf-slot">
+            <span class="slot-lbl">Voices Audio (Voices.ogg)</span>
+            <strong id="fnfSlotVoices">Optional</strong>
+            <input id="fnfInputVoices" type="file" accept="audio/*" hidden />
+          </label>
+          <label class="fnf-slot">
+            <span class="slot-lbl">Split Voices (Optional)</span>
+            <strong id="fnfSlotSplit">Player + Opp</strong>
+            <input id="fnfInputVoicesPlayer" type="file" accept="audio/*" hidden />
+          </label>
+          <label class="fnf-slot">
+            <span class="slot-lbl">Player Sprite (.png + .xml)</span>
+            <strong id="fnfSlotPlayer">Default: Pip</strong>
+            <input id="fnfInputPlayerSprite" type="file" multiple accept=".png,.xml" hidden />
+          </label>
+          <label class="fnf-slot">
+            <span class="slot-lbl">Opponent Sprite (.png + .xml)</span>
+            <strong id="fnfSlotOpp">Default: Beast</strong>
+            <input id="fnfInputOppSprite" type="file" multiple accept=".png,.xml" hidden />
+          </label>
+          <label class="fnf-slot">
+            <span class="slot-lbl">GF / Middle Sprite (.png + .xml)</span>
+            <strong id="fnfSlotGf">Optional (on demand)</strong>
+            <input id="fnfInputGfSprite" type="file" multiple accept=".png,.xml" hidden />
+          </label>
+          <label class="fnf-slot">
+            <span class="slot-lbl">Stage Background (.png / .jpg)</span>
+            <strong id="fnfSlotStage">Optional (animated stage)</strong>
+            <input id="fnfInputStage" type="file" accept="image/*" hidden />
+          </label>
+        </div>
+
+        <div class="import-toggles">
+          <label><input id="fnfFlipPlayer" type="checkbox" /> Flip Player Sprite (X)</label>
+          <label><input id="fnfFlipOpp" type="checkbox" /> Flip Opponent Sprite (X)</label>
+          <label><input id="fnfUseChartSpeed" type="checkbox" checked /> Match Chart Scroll Speed</label>
+        </div>
+
+        <div id="fnfStatus" class="import-status">Load a PsychEngine chart + Inst/Voices + optional Sparrow XML/PNG sprites!</div>
+
+        <div class="modal-buttons row">
+          <button id="btnCancelFnf" class="btn btn-ghost">CANCEL</button>
+          <button id="btnLaunchFnf" class="btn btn-primary" disabled>PLAY FNF SONG ▶</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- MOD MANAGER MODAL -->
+    <section id="screenMods" class="overlay-screen modal-dim hidden">
+      <div class="modal-card mods-card">
+        <div class="modal-header-line">
+          <h2>MOD MANAGER</h2>
+          <button id="btnCloseMods" class="icon-btn">✕</button>
+        </div>
+
+        <div class="mods-drop-box" id="modsDropBox">
+          <strong>LOAD ANY PSYCHENGINE / FNF MOD</strong>
+          <span>Pick a single mod folder (e.g. <code>mods/Elevator</code>) or your whole <code>mods/</code> folder — or drag &amp; drop it here!</span>
+          <div class="mods-pick-row">
+            <label class="btn btn-primary file-btn">
+              📁 PICK MOD FOLDER
+              <input id="inputModFallback" type="file" webkitdirectory directory multiple hidden />
+            </label>
+          </div>
+          <div id="modsScanStatus" class="import-status hidden">Scanning...</div>
+        </div>
+
+        <div id="modsLoadedList" class="mods-loaded-list"></div>
+
+        <div class="modal-buttons row">
+          <button id="btnDoneMods" class="btn btn-secondary">DONE</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TROPHIES / ACHIEVEMENTS MODAL -->
+    <section id="screenTrophies" class="overlay-screen modal-dim hidden">
+      <div class="modal-card trophies-card">
+        <div class="modal-header-line">
+          <h2>TROPHIES</h2>
+          <button id="btnCloseTrophies" class="icon-btn">✕</button>
+        </div>
+        <div id="trophiesSummary" class="trophies-summary">0 / 8 Unlocked</div>
+        <div id="trophiesGrid" class="trophies-grid"></div>
+        <div class="modal-buttons row">
+          <button id="btnDoneTrophies" class="btn btn-primary">DONE</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAUSE MENU -->
+    <section id="screenPause" class="overlay-screen modal-dim hidden">
+      <div class="modal-card compact">
+        <h2>PAUSED</h2>
+        <div class="pause-speed-row">
+          <span class="mod-lbl">SONG SPEED</span>
+          <div class="pause-speed-btns">
+            <button class="mod-chip rate-btn" data-rate="0.75">0.75×</button>
+            <button class="mod-chip rate-btn active" data-rate="1">1.0×</button>
+            <button class="mod-chip rate-btn" data-rate="1.25">1.25×</button>
+            <button class="mod-chip rate-btn" data-rate="1.5">1.5×</button>
+            <button class="mod-chip rate-btn" data-rate="2">2.0×</button>
+          </div>
+        </div>
+        <div class="modal-buttons">
+          <button id="btnResume" class="btn btn-primary">RESUME</button>
+          <button id="btnRestart" class="btn btn-secondary">RESTART</button>
+          <button id="btnPauseSettings" class="btn btn-secondary">SETTINGS</button>
+          <button id="btnQuitToMenu" class="btn btn-ghost">QUIT TO MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RESULTS SCREEN -->
+    <section id="screenResults" class="overlay-screen modal-dim hidden">
+      <div class="modal-card results-card">
+        <div class="results-top">
+          <div>
+            <div id="resStatus" class="results-status">STAGE CLEARED!</div>
+            <h2 id="resTrackName">NEON FANG</h2>
+            <span id="resDiff" class="hud-diff-badge">NORMAL</span>
+          </div>
+          <div id="resRankBig" class="rank-stamp">S+</div>
+        </div>
+
+        <div class="results-score-row">
+          <div class="res-big-num">
+            <span class="lbl">SCORE</span>
+            <strong id="resScore">0</strong>
+          </div>
+          <div class="res-big-num">
+            <span class="lbl">ACCURACY</span>
+            <strong id="resAcc">100.0%</strong>
+          </div>
+          <div class="res-big-num">
+            <span class="lbl">MAX COMBO</span>
+            <strong id="resMaxCombo">0</strong>
+          </div>
+        </div>
+
+        <div class="results-judgements">
+          <div class="judge-pill sick"><span>SICK!!</span><strong id="resSick">0</strong></div>
+          <div class="judge-pill good"><span>GOOD!</span><strong id="resGood">0</strong></div>
+          <div class="judge-pill bad"><span>BAD</span><strong id="resBad">0</strong></div>
+          <div class="judge-pill shit"><span>SHIT</span><strong id="resShit">0</strong></div>
+          <div class="judge-pill miss"><span>MISS</span><strong id="resMiss">0</strong></div>
+        </div>
+
+        <div id="resNewRecord" class="new-record-banner hidden">★ NEW HIGH SCORE ★</div>
+
+        <div class="modal-buttons row">
+          <button id="btnResRetry" class="btn btn-secondary">RETRY</button>
+          <button id="btnResSelect" class="btn btn-primary">NEXT TRACK</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETTINGS MODAL -->
+    <section id="screenSettings" class="overlay-screen modal-dim hidden">
+      <div class="modal-card settings-card">
+        <div class="modal-header-line">
+          <h2>SETTINGS</h2>
+          <button id="btnCloseSettings" class="icon-btn">✕</button>
+        </div>
+
+        <div class="settings-grid">
+          <label class="setting-row toggle">
+            <span><strong>Touch Controls</strong><small>Show on-screen arrow pads (auto on tablets/phones)</small></span>
+            <input id="optTouchControls" type="checkbox" />
+          </label>
+          <label class="setting-row toggle">
+            <span><strong>Downscroll</strong><small>Notes fall downward to bottom receptors</small></span>
+            <input id="optDownscroll" type="checkbox" />
+          </label>
+          <label class="setting-row toggle">
+            <span><strong>Ghost Tapping</strong><small>Empty key presses won't cause misses</small></span>
+            <input id="optGhostTap" type="checkbox" checked />
+          </label>
+          <label class="setting-row toggle">
+            <span><strong>Early / Late ms</strong><small>Show exact hit timing offset under judgement</small></span>
+            <input id="optShowTiming" type="checkbox" checked />
+          </label>
+          <label class="setting-row toggle">
+            <span><strong>Botplay</strong><small>Auto-hit notes for watching or previewing</small></span>
+            <input id="optBotplay" type="checkbox" />
+          </label>
+          <label class="setting-row toggle">
+            <span><strong>Hit Sounds</strong><small>Crisp click on every note press</small></span>
+            <input id="optHitSound" type="checkbox" />
+          </label>
+
+          <label class="setting-row slider">
+            <span><strong>Note Skin</strong><small>Visual color palette for arrows</small></span>
+            <select id="optNoteSkin" class="ed-select">
+              <option value="neon">Arcade Neon</option>
+              <option value="pastel">Pastel Pop</option>
+              <option value="retro">Retro Pixel</option>
+              <option value="mono">Cyber Mono</option>
+            </select>
+          </label>
+
+          <label class="setting-row slider">
+            <span><strong>Scroll Speed</strong><small id="lblScrollSpeed">1.8×</small></span>
+            <input id="optScrollSpeed" type="range" min="1.0" max="3.2" step="0.1" value="1.8" />
+          </label>
+          <label class="setting-row slider">
+            <span><strong>Audio Offset</strong><small id="lblOffset">0 ms</small></span>
+            <input id="optOffset" type="range" min="-150" max="150" step="5" value="0" />
+          </label>
+          <label class="setting-row slider">
+            <span><strong>Master Volume</strong><small id="lblVolume">80%</small></span>
+            <input id="optVolume" type="range" min="0" max="100" step="5" value="80" />
+          </label>
+
+          <div class="keybind-box">
+            <strong>CUSTOM KEYBINDS</strong>
+            <div class="keybind-row">
+              <button class="kb-btn" data-lane="0">◀ <span>D</span></button>
+              <button class="kb-btn" data-lane="1">▼ <span>F</span></button>
+              <button class="kb-btn" data-lane="2">▲ <span>J</span></button>
+              <button class="kb-btn" data-lane="3">▶ <span>K</span></button>
+            </div>
+            <small id="kbHint">Click a button, then press any key to rebind (Arrows always work too).</small>
+          </div>
+        </div>
+
+        <div class="modal-buttons row">
+          <button id="btnResetSettings" class="btn btn-ghost">RESET DEFAULTS</button>
+          <button id="btnSaveSettings" class="btn btn-primary">DONE</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHART EDITOR OVERLAY -->
+    <section id="screenEditor" class="overlay-screen editor-screen hidden">
+      <div class="editor-topbar">
+        <button id="btnCloseEditor" class="btn btn-ghost">← EXIT</button>
+        <div class="editor-title-group">
+          <strong>CHART EDITOR</strong>
+          <select id="edSongSelect" class="ed-select"></select>
+          <select id="edDiffSelect" class="ed-select">
+            <option value="easy">Easy</option>
+            <option value="normal" selected>Normal</option>
+            <option value="hard">Hard</option>
+          </select>
+        </div>
+        <div class="editor-actions">
+          <button id="edBtnUndo" class="btn btn-ghost btn-sm" title="Ctrl+Z">↶ UNDO</button>
+          <button id="edBtnPrevSec" class="btn btn-secondary btn-sm">◀ SEC</button>
+          <span id="edSecLabel" class="ed-sec-label">SEC 1</span>
+          <button id="edBtnNextSec" class="btn btn-secondary btn-sm">SEC ▶</button>
+          <button id="edBtnClearSec" class="btn btn-ghost btn-sm">CLEAR</button>
+          <button id="edBtnExport" class="btn btn-secondary btn-sm">EXPORT JSON</button>
+          <button id="edBtnPlayTest" class="btn btn-primary btn-sm">TEST ▶</button>
+        </div>
+      </div>
+
+      <div class="editor-body">
+        <div class="editor-sidebar">
+          <div class="ed-field">
+            <label>BPM</label>
+            <input id="edBpmInput" type="number" min="60" max="240" value="112" />
+          </div>
+          <div class="ed-field">
+            <label>Note Type Brush</label>
+            <select id="edNoteType" class="ed-select full">
+              <option value="normal">Normal Arrow</option>
+              <option value="gold">★ Golden Fever</option>
+              <option value="mine">✖ Hazard Mine</option>
+            </select>
+          </div>
+          <div class="ed-field">
+            <label>Sustain (steps)</label>
+            <input id="edSustainInput" type="number" min="0" max="16" value="0" />
+          </div>
+          <div class="ed-field">
+            <label>Section Focus</label>
+            <select id="edMustHit" class="ed-select full">
+              <option value="1">Player Sings</option>
+              <option value="0">Opponent Sings</option>
+            </select>
+          </div>
+          <div class="ed-tip">
+            <strong>Controls</strong>
+            <p>Click to place/toggle notes. Right-click (or Shift+Click) deletes. Gold notes boost Fever; Mines damage health if hit!</p>
+          </div>
+        </div>
+
+        <div class="editor-grid-wrap">
+          <div class="editor-lanes-header">
+            <div class="ed-step-col">#</div>
+            <div class="ed-group-label opp">OPPONENT (◀ ▼ ▲ ▶)</div>
+            <div class="ed-group-label ply">PLAYER (◀ ▼ ▲ ▶)</div>
+          </div>
+          <div id="editorGrid" class="editor-grid"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="src/analyzer.js"></script>
+  <script src="src/lua_runtime.js"></script>
+  <script src="src/fnf.js"></script>
+  <script src="src/modloader.js"></script>
+  <script src="src/audio.js"></script>
+  <script src="src/songs.js"></script>
+  <script src="src/characters.js"></script>
+  <script src="src/game.js"></script>
+  <script src="src/editor.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>

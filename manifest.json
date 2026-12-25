@@ -1,0 +1,19 @@
+{
+  "name": "FANG & FUNK — Web Rhythm Battle",
+  "short_name": "FANG & FUNK",
+  "description": "Browser rhythm battle game with FNF/PsychEngine mod support, own song auto-charting, and tablet touch controls.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e0b1f",
+  "theme_color": "#0e0b1f",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='36' fill='%230e0b1f'/><text x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-size='112' fill='%23ffde3b'>⚡</text></svg>",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
