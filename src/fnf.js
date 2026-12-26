@@ -386,12 +386,28 @@
   }
 
   function loadImageFromFile(file) {
+    // Prefer createImageBitmap for zero-stutter GPU-ready decoding off the main thread
+    if (typeof window.createImageBitmap === 'function') {
+      return window.createImageBitmap(file).catch(() => loadImageElementFallback(file));
+    }
+    return loadImageElementFallback(file);
+  }
+
+  function loadImageElementFallback(file) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
       const img = new Image();
+      img.decoding = 'async';
       img.onload = () => {
-        URL.revokeObjectURL(url);
-        resolve(img);
+        const done = () => {
+          URL.revokeObjectURL(url);
+          resolve(img);
+        };
+        if (typeof img.decode === 'function') {
+          img.decode().then(done, done);
+        } else {
+          done();
+        }
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
@@ -567,6 +583,8 @@
       bpm: baseBpm,
       speed,
       stage: String(song.stage || 'stage'),
+      arrowSkin: song.arrowSkin ? String(song.arrowSkin) : '',
+      splashSkin: song.splashSkin ? String(song.splashSkin) : '',
       needsVoices,
       player1: String(song.player1 || 'bf'),
       player2: String(song.player2 || 'dad'),
@@ -580,12 +598,321 @@
     };
   }
 
+  // ---- PsychEngine / FNF Sparrow Note Skin & Arrow Atlas Parser ----
+  const NOTE_COLOR_NAMES = ['purple', 'blue', 'green', 'red'];
+  const RECEPTOR_DIRS = ['LEFT', 'DOWN', 'UP', 'RIGHT'];
+  const PRESS_DIRS = ['left', 'down', 'up', 'right'];
+
+  function parseNoteAtlas(xmlText, img) {
+    const groups = parseXmlFrames(xmlText);
+    const findFirst = (candidates) => {
+      for (const c of candidates) {
+        const res = findFramesByPrefix(groups, c);
+        if (res && res.length) return res;
+      }
+      return null;
+    };
+
+    const lanes = [0, 1, 2, 3].map((lane) => {
+      const col = NOTE_COLOR_NAMES[lane];
+      const rDir = RECEPTOR_DIRS[lane];
+      const pDir = PRESS_DIRS[lane];
+      return {
+        static: findFirst([`arrow${rDir}`, `arrow ${pDir}`, `${pDir} static`]),
+        press: findFirst([`${pDir} press`, `press ${pDir}`]),
+        confirm: findFirst([`${pDir} confirm`, `confirm ${pDir}`]),
+        note: findFirst([`${col}0`, `${col}`])?.filter((f) => {
+          const n = f.name.toLowerCase();
+          return !n.includes('hold') && !n.includes('end');
+        }) || null,
+        hold: findFirst([`${col} hold piece`, `${col} hold`, `hold piece ${col}`]),
+        holdEnd: findFirst([
+          `${col} hold end`,
+          col === 'purple' ? 'pruple end hold' : `${col} end hold`,
+          `${col} end`,
+        ]),
+      };
+    });
+
+    // If any lane found a note or receptor, return usable atlas
+    const hasAny = lanes.some((l) => (l.note && l.note.length) || (l.static && l.static.length));
+    if (!hasAny) return null;
+
+    return { img, lanes };
+  }
+
+  function drawNoteAtlasFrame(ctx, atlas, lane, kind, x, y, targetSize, alpha = 1, angleDeg = 0, frameIndex = 0) {
+    if (!atlas || !atlas.img) return false;
+    const laneData = atlas.lanes[lane];
+    if (!laneData) return false;
+    const frames = laneData[kind];
+    if (!frames || !frames.length) return false;
+    const f = frames[frameIndex % frames.length];
+    const maxDim = Math.max(f.frameW || f.w || 1, f.frameH || f.h || 1);
+    const scale = targetSize / maxDim;
+    const dw = f.w * scale;
+    const dh = f.h * scale;
+
+    ctx.save();
+    ctx.translate(x, y);
+    if (angleDeg) ctx.rotate((angleDeg * Math.PI) / 180);
+    ctx.globalAlpha = alpha;
+    if (f.rotated) {
+      ctx.rotate(-Math.PI / 2);
+      ctx.drawImage(atlas.img, f.x, f.y, f.w, f.h, -dw * 0.5, -dh * 0.5, dw, dh);
+    } else {
+      ctx.drawImage(atlas.img, f.x, f.y, f.w, f.h, -dw * 0.5, -dh * 0.5, dw, dh);
+    }
+    ctx.restore();
+    return true;
+  }
+
+  // ---- Codename Engine XML Character & Chart Parsers ----
+  function parseCodenameCharacterXml(xmlText, fallbackName = 'character') {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(xmlText, 'application/xml');
+    const el = doc.querySelector('character');
+    if (!el) return null;
+
+    const anims = Array.from(el.querySelectorAll('anim')).map((a) => ({
+      anim: a.getAttribute('name') || '',
+      name: a.getAttribute('anim') || '',
+      fps: Number(a.getAttribute('fps')) || 24,
+      loop: a.getAttribute('loop') === 'true',
+      offsets: [Number(a.getAttribute('x')) || 0, Number(a.getAttribute('y')) || 0],
+      indices: a.getAttribute('indices')
+        ? a.getAttribute('indices').split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n))
+        : [],
+    }));
+
+    const colorAttr = el.getAttribute('color');
+    let healthbarColors = null;
+    if (colorAttr && /^#?[0-9a-f]{6}$/i.test(colorAttr)) {
+      const h = colorAttr.replace('#', '');
+      healthbarColors = [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    }
+
+    return {
+      animations: anims,
+      image: `characters/${el.getAttribute('sprite') || fallbackName}`,
+      position: [Number(el.getAttribute('x')) || 0, Number(el.getAttribute('y')) || 0],
+      camera_position: [Number(el.getAttribute('camx')) || 0, Number(el.getAttribute('camy')) || 0],
+      scale: Number(el.getAttribute('scale')) || 1.0,
+      flip_x: el.getAttribute('flipX') === 'true',
+      healthicon: el.getAttribute('icon') || fallbackName,
+      healthbar_colors: healthbarColors,
+      sing_duration: Number(el.getAttribute('holdTime')) || 4.0,
+      no_antialiasing: el.getAttribute('antialiasing') === 'false',
+    };
+  }
+
+  function parseCodenameChart(json, meta = null, fallbackName = 'CODENAME SONG') {
+    const title = String(meta?.displayName || fallbackName).toUpperCase();
+    const bpm = Number(meta?.bpm || json.bpm) || 120;
+    const speed = Number(json.scrollSpeed) || 2.2;
+    const noteTypes = Array.isArray(json.noteTypes) ? json.noteTypes : [];
+    const strumLines = Array.isArray(json.strumLines) ? json.strumLines : [];
+
+    let player1 = 'bf';
+    let player2 = 'dad';
+    let gfVersion = 'none';
+    const notes = [];
+    let maxMs = 20000;
+
+    strumLines.forEach((sl) => {
+      const pos = String(sl.position || '').toLowerCase();
+      const type = Number(sl.type);
+      const charName = Array.isArray(sl.characters) && sl.characters[0] ? String(sl.characters[0]) : null;
+
+      let side = 'opp';
+      let isGf = false;
+      if (pos === 'boyfriend' || type === 1) {
+        side = 'player';
+        if (charName) player1 = charName;
+      } else if (pos === 'girlfriend' || type === 2) {
+        isGf = true;
+        if (charName) gfVersion = charName;
+      } else {
+        side = 'opp';
+        if (charName) player2 = charName;
+      }
+
+      const arr = Array.isArray(sl.notes) ? sl.notes : [];
+      arr.forEach((n) => {
+        const time = Number(n.time);
+        const lane = Number(n.id);
+        const sustain = Number(n.sLen) || 0;
+        const typeIdx = Number(n.type) || 0;
+        const rawType = typeIdx > 0 && noteTypes[typeIdx - 1] ? String(noteTypes[typeIdx - 1]) : '';
+        const lowType = rawType.toLowerCase();
+        if (!Number.isFinite(time) || lane < 0 || lane > 3) return;
+
+        let noteType = 'normal';
+        let noAnim = false;
+        let altAnim = false;
+        if (lowType.includes('hurt') || lowType.includes('mine') || lowType.includes('hazard')) noteType = 'mine';
+        else if (lowType.includes('gold') || lowType.includes('fever')) noteType = 'gold';
+        else if (lowType.includes('no anim')) noAnim = true;
+        else if (lowType.includes('alt')) altAnim = true;
+
+        notes.push({
+          time: Math.round(time),
+          lane,
+          side: isGf ? 'opp' : side,
+          sustain: Math.round(sustain),
+          noteType,
+          fnfNoteType: rawType,
+          altAnim,
+          gfNote: isGf,
+          noAnim,
+          pitch: null,
+          hit: false,
+          missed: false,
+          sustainHeld: false,
+          sustainComplete: false,
+        });
+        maxMs = Math.max(maxMs, time + sustain + 1500);
+      });
+    });
+
+    notes.sort((a, b) => a.time - b.time);
+
+    // Map common Codename Engine events into PsychEngine events
+    const events = [];
+    const sectionFocus = [];
+    const rawEvents = Array.isArray(json.events) ? json.events : [];
+    rawEvents.forEach((ev) => {
+      const time = Math.round(Number(ev.time) || 0);
+      const name = String(ev.name || '');
+      const params = Array.isArray(ev.params) ? ev.params : [];
+      if (name === 'Camera Movement') {
+        const target = Number(params[0]);
+        sectionFocus.push({
+          startMs: time,
+          endMs: 99999999,
+          mustHit: target === 1,
+          gfSection: target === 2,
+        });
+        events.push({
+          time,
+          name: 'Codename Camera Movement',
+          value1: String(target),
+          value2: JSON.stringify({
+            snap: params[1] === false,
+            steps: Number(params[2]) || 4,
+            ease: String(params[3] || 'CLASSIC'),
+            dir: String(params[4] || 'In'),
+            zoomOffset: params[7] == null ? 0 : Number(params[7]) || 0,
+          }),
+          fired: false,
+        });
+      } else if (name === 'Change Stage Zoom') {
+        const targetZoom = Number(params[5]);
+        const steps = Number(params[6]) || 0;
+        const shouldTween = params[4] === true || params[4] === 'true' || params[4] === 1;
+        const easeBase = String(params[7] || 'linear').toLowerCase();
+        const easeDir = String(params[8] || '').toLowerCase();
+        const stepSec = 60 / Math.max(40, bpm) / 4;
+        const durSec = shouldTween ? Math.max(0, steps * stepSec) : 0;
+        const ease = easeBase === 'linear' ? 'linear' : (easeBase.includes('smooth') ? 'sineinout' : (easeBase + easeDir));
+        if (Number.isFinite(targetZoom) && targetZoom > 0.05) {
+          events.push({
+            time,
+            name: 'Codename Change Stage Zoom',
+            value1: String(targetZoom),
+            value2: JSON.stringify({
+              affectDefault: Boolean(params[0]),
+              affectBf: Boolean(params[1]),
+              affectDad: Boolean(params[2]),
+              affectGf: Boolean(params[3]),
+              shouldTween,
+              durSec,
+              ease,
+            }),
+            fired: false,
+          });
+        }
+      } else if (name === 'Add Camera Zoom') {
+        const z = Number(params[0]);
+        if (Number.isFinite(z) && z > 0) {
+          events.push({ time, name: 'Add Camera Zoom', value1: String(z > 1 ? 0.03 : z * 0.05), value2: '', fired: false });
+        }
+      } else if (name === 'Camera Flash') {
+        events.push({ time, name: 'Camera Flash', value1: String(params[1] ?? 0.5), value2: '#ffffff', fired: false });
+      } else if (name === 'Saturation Effect') {
+        const shouldTween = params[0] === true || params[0] === 'true' || params[0] === 1;
+        const val = Number(params[1]);
+        const steps = Number(params[2]) || 0;
+        const stepSec = 60 / Math.max(40, bpm) / 4;
+        if (Number.isFinite(val)) {
+          events.push({ time, name: 'Codename FX', value1: 'saturation', value2: JSON.stringify({ value: val, durSec: shouldTween ? steps * stepSec : 0 }), fired: false });
+        }
+      } else if (name === 'Contrast Effect') {
+        const shouldTween = params[0] === true || params[0] === 'true' || params[0] === 1;
+        const val = Number(params[1]);
+        const steps = Number(params[2]) || 0;
+        const stepSec = 60 / Math.max(40, bpm) / 4;
+        if (Number.isFinite(val)) {
+          events.push({ time, name: 'Codename FX', value1: 'contrast', value2: JSON.stringify({ value: val, durSec: shouldTween ? steps * stepSec : 0 }), fired: false });
+        }
+      } else if (name === 'Bloom Effect') {
+        const shouldTween = params[0] === true || params[0] === 'true' || params[0] === 1;
+        const val = Number(params[1]);
+        const steps = Number(params[2]) || 0;
+        const stepSec = 60 / Math.max(40, bpm) / 4;
+        if (Number.isFinite(val)) {
+          events.push({ time, name: 'Codename FX', value1: 'bloom', value2: JSON.stringify({ value: val, durSec: shouldTween ? steps * stepSec : 0 }), fired: false });
+        }
+      } else if (name === 'Cinematic Bars') {
+        const shouldTween = params[0] === true || params[0] === 'true' || params[0] === 1;
+        const ratio = Math.max(0, Math.min(1, Number(params[1]) || 0));
+        const steps = Number(params[2]) || 0;
+        const stepSec = 60 / Math.max(40, bpm) / 4;
+        events.push({ time, name: 'Codename FX', value1: 'bars', value2: JSON.stringify({ value: ratio, durSec: shouldTween ? steps * stepSec : 0 }), fired: false });
+      } else if (name === 'BPM Change') {
+        const b = Number(params[0]);
+        if (b >= 40 && b <= 300) {
+          events.push({ time, name: 'Change BPM', value1: String(b), value2: '', fired: false });
+        }
+      }
+    });
+
+    // Close sectionFocus endMs ranges
+    sectionFocus.sort((a, b) => a.startMs - b.startMs);
+    for (let i = 0; i < sectionFocus.length - 1; i++) {
+      sectionFocus[i].endMs = sectionFocus[i + 1].startMs;
+    }
+
+    return {
+      title,
+      bpm,
+      speed,
+      stage: String(json.stage || 'stage'),
+      arrowSkin: '',
+      splashSkin: '',
+      needsVoices: meta?.needsVoices !== false,
+      player1,
+      player2,
+      gfVersion,
+      notes,
+      events,
+      sections: [],
+      bpmChanges: [{ time: 0, bpm }],
+      sectionFocus,
+      durationMs: Math.round(maxMs),
+    };
+  }
+
   window.FangFnf = {
     parseSparrowAtlas,
+    parseNoteAtlas,
+    drawNoteAtlasFrame,
     createSpriteController,
     loadImageFromFile,
     loadCharacterFromFiles,
     classifyFnfBundle,
     parsePsychChartFull,
+    parseCodenameCharacterXml,
+    parseCodenameChart,
   };
 })();

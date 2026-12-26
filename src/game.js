@@ -125,6 +125,8 @@
       this.luaCamAngle = 0;
       this.luaTexts = new Map();
       this.customNoteNoAnim = new Set();
+      this._lastCamFollowKey = null;
+      this.noteAtlases = new Map();
 
       this.laneHeld = [false, false, false, false];
       this.receptorFlash = [0, 0, 0, 0];
@@ -139,7 +141,8 @@
     }
 
     resize() {
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // Cap DPR at 1.5 so large 2K/4K sprite sheets and overlay blends stay locked at 60fps
+      this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       this.width = window.innerWidth;
       this.height = window.innerHeight;
       this.canvas.width = Math.floor(this.width * this.dpr);
@@ -231,6 +234,12 @@
       this.noteAlphaOverrides = [1, 1, 1, 1, 1, 1, 1, 1];
       this.noteYOffsets = [0, 0, 0, 0, 0, 0, 0, 0];
       this.luaRuntimes = [];
+      this.hxRuntimes = [];
+      this.fx = { saturation: 1, contrast: 1, bloom: 0, bars: 0 };
+      this.modchart = [
+        { drunk: 0, drunkZ: 0, wave: 0, boost: 0, brake: 0, reverse: 0 },
+        { drunk: 0, drunkZ: 0, wave: 0, boost: 0, brake: 0, reverse: 0 },
+      ];
       this.lastStepIndex = -1;
       // Preserve initial sprites so direct restart resets mid-song Change Character swaps
       this._initialSprites = {
@@ -252,22 +261,53 @@
       this.luaCamAngle = 0;
       this.luaTexts = new Map();
       this.customNoteNoAnim = new Set();
+      this._lastCamFollowKey = null;
+      this.noteAtlases = new Map();
       if (this.song.stageData) {
-        const sd = this.song.stageData;
+        // Live Codename post-processing filter (Saturation & Contrast)
+      const sat = this.fx?.saturation ?? 1;
+      const con = this.fx?.contrast ?? 1;
+      if (Math.abs(sat - 1) > 0.02 || Math.abs(con - 1) > 0.02) {
+        ctx.filter = `saturate(${Math.max(0, sat).toFixed(2)}) contrast(${Math.max(0.2, con).toFixed(2)})`;
+      }
+
+      const sd = this.song.stageData;
         const pPos = this.song.playerSprite?.atlas?.position || [0, 0];
         const oPos = this.song.oppSprite?.atlas?.position || [0, 0];
         const gPos = this.song.gfSprite?.atlas?.position || [0, 0];
+        const alphaDef = sd.charAlphaDefaults || { bf: 1, dad: 1, gf: 1 };
+        const orders = sd.charOrders || { bf: 10, dad: 9, gf: 6 };
         this.charProps = {
-          boyfriend: { x: sd.boyfriend[0] + pPos[0], y: sd.boyfriend[1] + pPos[1], alpha: 1, order: 10, color: null },
-          dad: { x: sd.opponent[0] + oPos[0], y: sd.opponent[1] + oPos[1], alpha: 1, order: 9, color: null },
-          gf: { x: sd.girlfriend[0] + gPos[0], y: sd.girlfriend[1] + gPos[1], alpha: 1, order: 6, color: null },
+          boyfriend: { x: sd.boyfriend[0] + pPos[0], y: sd.boyfriend[1] + pPos[1], alpha: alphaDef.bf ?? 1, order: orders.bf ?? 10, color: null },
+          dad: { x: sd.opponent[0] + oPos[0], y: sd.opponent[1] + oPos[1], alpha: alphaDef.dad ?? 1, order: orders.dad ?? 9, color: null },
+          gf: { x: sd.girlfriend[0] + gPos[0], y: sd.girlfriend[1] + gPos[1], alpha: alphaDef.gf ?? 1, order: orders.gf ?? 6, color: null },
         };
-        const bfMidX = this.charProps.boyfriend.x + 180;
-        const bfMidY = this.charProps.boyfriend.y + 250;
-        const dadMidX = this.charProps.dad.x + 220;
-        const dadMidY = this.charProps.dad.y + 250;
-        this.camWorldX = (bfMidX + dadMidX) * 0.5;
-        this.camWorldY = (bfMidY + dadMidY) * 0.5;
+        // Seed Codename Engine multi-layer stage sprites into luaSprites
+        if (Array.isArray(sd.codenameLayers)) {
+          for (const layer of sd.codenameLayers) {
+            this.luaSprites.set(layer.tag, { ...layer });
+          }
+        }
+        const bfMidX = this.charProps.boyfriend.x + ((this.song.playerSprite?.atlas?.refWidth || 360) * (this.song.playerSprite?.atlas?.scale || 1)) * 0.5;
+        const bfMidY = this.charProps.boyfriend.y + ((this.song.playerSprite?.atlas?.refHeight || 500) * (this.song.playerSprite?.atlas?.scale || 1)) * 0.5;
+        const dadMidX = this.charProps.dad.x + ((this.song.oppSprite?.atlas?.refWidth || 440) * (this.song.oppSprite?.atlas?.scale || 1)) * 0.5;
+        const dadMidY = this.charProps.dad.y + ((this.song.oppSprite?.atlas?.refHeight || 500) * (this.song.oppSprite?.atlas?.scale || 1)) * 0.5;
+        const oCam = this.song.oppSprite?.atlas?.cameraPosition || [0, 0];
+        const oHxOff = sd.charCamOffsets?.dad || [0, 0];
+        this.cnCam = sd.isCodenameStage ? {
+          defaultZoom: sd.defaultZoom || 0.4,
+          dadZoom: sd.opponentZoom || sd.defaultZoom || 0.4,
+          bfZoom: sd.playerZoom || sd.defaultZoom || 0.4,
+          gfZoom: sd.gfZoom || sd.defaultZoom || 0.4,
+          zoomOffset: 0,
+          snapZoom: false,
+          target: 0,
+        } : null;
+        this.camWorldX = sd.isCodenameStage ? (dadMidX + oCam[0] + oHxOff[0]) : (bfMidX + dadMidX) * 0.5;
+        this.camWorldY = sd.isCodenameStage ? (dadMidY + oCam[1] + oHxOff[1] - 100) : (bfMidY + dadMidY) * 0.5;
+        if (sd.isCodenameStage && this.cnCam) {
+          this.luaCamZoom = this.cnCam.dadZoom;
+        }
       } else {
         this.charProps = {
           boyfriend: { x: 770, y: 100, alpha: 1, order: 10 },
@@ -276,6 +316,9 @@
         };
       }
       this._initModLua();
+      this._initCodenameHScript();
+      // GPU texture warm-up during countdown so mid-song character swaps never stall a frame
+      this._warmUpModTextures();
 
       this.score = 0;
       this.combo = 0;
@@ -679,6 +722,7 @@
       if (stepIdx !== this.lastStepIndex && songTime >= 0) {
         this.lastStepIndex = stepIdx;
         this._luaCallAll('onStepHit');
+        this._hxCallAll('stepHit', stepIdx);
       }
       const beatIdx = Math.floor(songTime / beatMs);
       if (beatIdx !== this.lastBeatIndex && songTime >= 0) {
@@ -700,12 +744,37 @@
           this.song.oppSprite.dance(beatIdx % 4 === 0);
         }
         this._luaCallAll('onBeatHit');
+        this._hxCallAll('beatHit', beatIdx);
       }
 
       // Update active Lua tweens, timers, onUpdate hook & animated sprites
       this._updateTweens(dt);
       this._updateLuaTimers(dt);
+      if (this._hxTweens && this._hxTweens.length) {
+        for (let i = this._hxTweens.length - 1; i >= 0; i--) {
+          const tw = this._hxTweens[i];
+          if (tw.canceled) { this._hxTweens.splice(i, 1); continue; }
+          tw.t += dt;
+          const p = Math.min(1, tw.t / tw.dur);
+          for (const k of tw.keys) {
+            tw.target[k] = tw.from[k] + (tw.props[k] - tw.from[k]) * p;
+          }
+          if (tw.onUpdate) tw.onUpdate();
+          if (p >= 1) {
+            if (tw.type === 4) {
+              for (const k of tw.keys) {
+                const tmp = tw.from[k]; tw.from[k] = tw.props[k]; tw.props[k] = tmp;
+              }
+              tw.t = 0;
+            } else {
+              this._hxTweens.splice(i, 1);
+            }
+          }
+        }
+      }
       this._luaCallAll('onUpdate', dt);
+      this._hxCallAll('update', dt);
+      this._hxCallAll('postUpdate', dt);
       this.luaSprites.forEach((sp) => {
         if (!sp.animated || !sp.anims || !sp.curAnim) return;
         const a = sp.anims[sp.curAnim];
@@ -773,6 +842,7 @@
             }
             activeOppSing = true;
             this._luaCallAll('opponentNoteHit', 0, n.lane, n.fnfNoteType || '', n.sustain > 0);
+        this._hxCallAll('onDadHit', { note: n, lane: n.lane, sustain: n.sustain > 0 });
             if (!this.useCustomAudio) {
               window.FangAudio.playVocalNote(false, n.lane, Math.max(180, n.sustain || 190), n.pitch);
             }
@@ -835,7 +905,14 @@
 
       // True world-space camera lerp using ACTUAL character positions + midpoints + camera_position
       if (this.song.stageData) {
-        const sd = this.song.stageData;
+        // Live Codename post-processing filter (Saturation & Contrast)
+      const sat = this.fx?.saturation ?? 1;
+      const con = this.fx?.contrast ?? 1;
+      if (Math.abs(sat - 1) > 0.02 || Math.abs(con - 1) > 0.02) {
+        ctx.filter = `saturate(${Math.max(0, sat).toFixed(2)}) contrast(${Math.max(0.2, con).toFixed(2)})`;
+      }
+
+      const sd = this.song.stageData;
         const getCharMid = (sprite, cp, fallbackW, fallbackH) => {
           const s = sprite?.atlas?.scale || 1.0;
           const mw = (sprite?.atlas?.refWidth || fallbackW) * s * 0.5;
@@ -843,10 +920,52 @@
           return [cp.x + mw, cp.y + mh];
         };
 
+        // Subtle directional camera offset for Codename Engine stages (matches stage_cammovement.hx)
+        const dirOffset = (pose) => {
+          if (!sd.isCodenameStage) return [0, 0];
+          if (pose === 'left') return [-60, 0];
+          if (pose === 'right') return [60, 0];
+          if (pose === 'up') return [0, -60];
+          if (pose === 'down') return [0, 60];
+          return [0, 0];
+        };
+
         let wx, wy;
         if (this.cameraOverrideWorld) {
           wx = this.cameraOverrideWorld.x;
           wy = this.cameraOverrideWorld.y;
+        } else if (sd.isCodenameStage && this.cnCam) {
+          // Exact Codename Engine camera follow using character midpoint + XML camx/camy + .hx cameraOffset + stage_cammovement.hx
+          const curTarget = this.cnCam.target;
+          const hxOffs = sd.charCamOffsets || { bf: [0, 0], dad: [0, 0], gf: [0, 0] };
+          if (curTarget === 2 && this.song.gfSprite) {
+            const [gx, gy] = getCharMid(this.song.gfSprite, this.charProps.gf, 420, 480);
+            const gCam = this.song.gfSprite?.atlas?.cameraPosition || [0, 0];
+            wx = gx + gCam[0] + hxOffs.gf[0];
+            wy = gy + gCam[1] + hxOffs.gf[1];
+          } else if (curTarget === 1) {
+            const [bx, by] = getCharMid(this.song.playerSprite, this.charProps.boyfriend, 400, 450);
+            const pCam = this.song.playerSprite?.atlas?.cameraPosition || [0, 0];
+            const [dx, dy] = this.playerPoseTimer > 0.1 ? dirOffset(this.playerPose) : [0, 0];
+            wx = bx + pCam[0] + hxOffs.bf[0] + dx;
+            wy = by + pCam[1] + hxOffs.bf[1] + dy;
+          } else {
+            const [ox, oy] = getCharMid(this.song.oppSprite, this.charProps.dad, 400, 450);
+            const oCam = this.song.oppSprite?.atlas?.cameraPosition || [0, 0];
+            const [dx, dy] = this.oppPoseTimer > 0.1 ? dirOffset(this.oppPose) : [0, 0];
+            wx = ox + oCam[0] + hxOffs.dad[0] + dx;
+            wy = oy + oCam[1] + hxOffs.dad[1] + dy;
+          }
+          // Exact stage_camzooming.hx per-frame zoom lerp
+          const stageZoom = curTarget === 1 ? this.cnCam.bfZoom : curTarget === 2 ? this.cnCam.gfZoom : this.cnCam.dadZoom;
+          const targetZoom = Math.max(0.05, (stageZoom > 0 ? stageZoom : this.cnCam.defaultZoom) + (this.cnCam.zoomOffset || 0));
+          if (this.cnCam.snapZoom) {
+            this.luaCamZoom = targetZoom;
+            this.cnCam.snapZoom = false;
+          } else {
+            const zl = 1 - Math.pow(1 - 0.05, dt * 60);
+            this.luaCamZoom = (this.luaCamZoom ?? targetZoom) + (targetZoom - (this.luaCamZoom ?? targetZoom)) * zl;
+          }
         } else if (targetIsGf) {
           const [gx, gy] = getCharMid(this.song.gfSprite, this.charProps.gf, 420, 480);
           const gCam = this.song.gfSprite?.atlas?.cameraPosition || [0, 0];
@@ -894,6 +1013,224 @@
       }
 
       this._pushHud();
+    }
+
+    _hxCallAll(fnName, ...args) {
+      if (!this.hxRuntimes || !this.hxRuntimes.length) return;
+      for (const rt of this.hxRuntimes) rt.call(fnName, ...args);
+    }
+
+    _initCodenameHScript() {
+      this.hxRuntimes = [];
+      if (!window.FangHScript || !Array.isArray(this.song.hxScripts) || !this.song.hxScripts.length) return;
+      const self = this;
+
+      const makeDummy = () => {
+        const obj = {
+          alpha: 1, x: 0, y: 0, angle: 0, visible: true,
+          scale: { x: 1, y: 1, set(sx, sy) { this.x = sx; this.y = sy ?? sx; } },
+          scrollFactor: { x: 1, y: 1, set(sx, sy) { this.x = sx; this.y = sy ?? sx; } },
+          origin: { x: 0, y: 0, set(ox, oy) { this.x = ox; this.y = oy ?? ox; } },
+          skew: { x: 0, y: 0, set(sx, sy) { this.x = sx; this.y = sy ?? sx; } },
+          cameraOffset: { x: 0, y: 0 },
+          members: [],
+          addShader() {},
+          updateHitbox() {},
+          setGraphicSize() {},
+          makeSolid(sw, sh, col) {
+            this._isSolid = true;
+            this.color = col;
+            this.scale.x = sw || 1;
+            this.scale.y = sh || 1;
+            return this;
+          },
+        };
+        return obj;
+      };
+
+      const wrapChar = (key) => ({
+        get alpha() { return self.charProps[key]?.alpha ?? 1; },
+        set alpha(v) { if (self.charProps[key]) self.charProps[key].alpha = Math.max(0, Math.min(1, Number(v) || 0)); },
+        get x() { return self.charProps[key]?.x ?? 0; },
+        set x(v) { if (self.charProps[key]) self.charProps[key].x = Number(v) || 0; },
+        get y() { return self.charProps[key]?.y ?? 0; },
+        set y(v) { if (self.charProps[key]) self.charProps[key].y = Number(v) || 0; },
+        cameraOffset: {
+          get x() { return self.song.stageData?.charCamOffsets?.[key === 'boyfriend' ? 'bf' : key]?.[0] ?? 0; },
+          set x(v) {
+            if (!self.song.stageData) return;
+            self.song.stageData.charCamOffsets ||= { bf: [0, 0], dad: [0, 0], gf: [0, 0] };
+            self.song.stageData.charCamOffsets[key === 'boyfriend' ? 'bf' : key][0] = Number(v) || 0;
+          },
+          get y() { return self.song.stageData?.charCamOffsets?.[key === 'boyfriend' ? 'bf' : key]?.[1] ?? 0; },
+          set y(v) {
+            if (!self.song.stageData) return;
+            self.song.stageData.charCamOffsets ||= { bf: [0, 0], dad: [0, 0], gf: [0, 0] };
+            self.song.stageData.charCamOffsets[key === 'boyfriend' ? 'bf' : key][1] = Number(v) || 0;
+          },
+        },
+        getCameraPosition() {
+          const s = key === 'boyfriend' ? self.song.playerSprite : key === 'gf' ? self.song.gfSprite : self.song.oppSprite;
+          const sc = s?.atlas?.scale || 1;
+          const cp = self.charProps[key] || { x: 0, y: 0 };
+          const cam = s?.atlas?.cameraPosition || [0, 0];
+          return { x: cp.x + (s?.atlas?.refWidth || 400) * sc * 0.5 + cam[0], y: cp.y + (s?.atlas?.refHeight || 450) * sc * 0.5 + cam[1] };
+        },
+      });
+
+      const wrapSprite = (sp) => ({
+        get alpha() { return sp.alpha; },
+        set alpha(v) { sp.alpha = Math.max(0, Math.min(1, Number(v) || 0)); },
+        get x() { return sp.x; },
+        set x(v) { sp.x = Number(v) || 0; },
+        get y() { return sp.y; },
+        set y(v) { sp.y = Number(v) || 0; },
+        get visible() { return sp.visible; },
+        set visible(v) { sp.visible = Boolean(v); },
+        get blend() { return sp.blendMode; },
+        set blend(v) { sp.blendMode = v || 'source-over'; },
+        get camera() { return sp.camera; },
+        set camera(v) { sp.camera = v === camHUD ? 'hud' : 'game'; },
+        scale: {
+          get x() { return sp.scaleX; },
+          set x(v) { sp.scaleX = Number(v) || 1; },
+          get y() { return sp.scaleY; },
+          set y(v) { sp.scaleY = Number(v) || 1; },
+          set(sx, sy) { sp.scaleX = Number(sx) || 1; sp.scaleY = Number(sy ?? sx) || 1; },
+        },
+        skew: {
+          get x() { return sp.skewX || 0; },
+          set x(v) { sp.skewX = Number(v) || 0; },
+          get y() { return sp.skewY || 0; },
+          set y(v) { sp.skewY = Number(v) || 0; },
+        },
+        origin: { x: 0, y: 0, set(ox, oy) { this.x = ox; this.y = oy ?? ox; } },
+        scrollFactor: {
+          get x() { return sp.scrollX ?? 1; },
+          set x(v) { sp.scrollX = Number(v) ?? 1; },
+          get y() { return sp.scrollY ?? 1; },
+          set y(v) { sp.scrollY = Number(v) ?? 1; },
+          set(sx, sy) { sp.scrollX = Number(sx) ?? 1; sp.scrollY = Number(sy ?? sx) ?? 1; },
+        },
+        updateHitbox() {},
+      });
+
+      const camGame = {
+        bgColor: 0, width: 1280, height: 720,
+        get zoom() { return self.luaCamZoom ?? (self.song.stageData?.defaultZoom || 1); },
+        set zoom(v) { self.luaCamZoom = Number(v) || 1; },
+        get angle() { return self.luaCamAngle; },
+        set angle(v) { self.luaCamAngle = Number(v) || 0; },
+        scroll: {
+          get x() { return self.camWorldX - 640; },
+          set x(v) { self.camWorldX = (Number(v) || 0) + 640; },
+          get y() { return self.camWorldY - 360; },
+          set y(v) { self.camWorldY = (Number(v) || 0) + 360; },
+          copyFrom(o) { if (o) { self.camWorldX = (o.x || 0) + 640; self.camWorldY = (o.y || 0) + 360; } },
+          set(x, y) { self.camWorldX = (Number(x) || 0) + 640; self.camWorldY = (Number(y) || 0) + 360; },
+        },
+        addShader() {},
+      };
+      const camHUD = {
+        get alpha() { return self.luaHudAlpha; },
+        set alpha(v) { self.luaHudAlpha = Math.max(0, Math.min(1, Number(v) || 0)); },
+        get zoom() { return self.luaHudZoom; },
+        set zoom(v) { self.luaHudZoom = Number(v) || 1; },
+        get angle() { return self.luaHudAngle; },
+        set angle(v) { self.luaHudAngle = Number(v) || 0; },
+      };
+
+      const makeEase = (name) => String(name || 'linear').toLowerCase();
+      const FlxEase = new Proxy({}, { get: (_, p) => makeEase(p) });
+      const BlendMode = { ADD: 'lighter', SCREEN: 'screen', MULTIPLY: 'multiply', OVERLAY: 'overlay', NORMAL: 'source-over', DARKEN: 'darken', LIGHTEN: 'lighten' };
+      const FlxMath = { bound: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), lerp: (a, b, t) => a + (b - a) * t };
+
+      const hxTweens = [];
+      self._hxTweens = hxTweens;
+      const FlxTween = {
+        tween(target, props, dur, opts) {
+          if (!target || !props) return { cancel() {} };
+          const keys = Object.keys(props);
+          const from = {};
+          keys.forEach((k) => { from[k] = Number(target[k]) || 0; });
+          const tw = { target, props, from, keys, t: 0, dur: Math.max(0.01, Number(dur) || 0.25), type: opts?.type || 0, canceled: false, cancel() { this.canceled = true; } };
+          hxTweens.push(tw);
+          return tw;
+        },
+        num(fromVal, toVal, dur, opts, onUpdate) {
+          const obj = { v: fromVal };
+          const tw = { target: obj, props: { v: toVal }, from: { v: fromVal }, keys: ['v'], t: 0, dur: Math.max(0.01, Number(dur) || 0.25), type: opts?.type || 0, onUpdate: () => onUpdate && onUpdate(obj.v), canceled: false, cancel() { this.canceled = true; } };
+          hxTweens.push(tw);
+          return tw;
+        },
+      };
+
+      const modchartManager = {
+        addModifier() {},
+        set(name, _beat, val, player) {
+          const idx = player === 1 ? 1 : 0;
+          if (self.modchart[idx] && name in self.modchart[idx]) self.modchart[idx][name] = Number(val) || 0;
+        },
+        ease(name, _beat, len, val, _ease, player) {
+          const idx = player === 1 ? 1 : 0;
+          if (self.modchart[idx] && name in self.modchart[idx]) {
+            const bpm = self.liveBpmOverride || self.song.bpm || 120;
+            const dur = Math.max(0.05, (Number(len) || 4) * (60 / bpm));
+            FlxTween.tween(self.modchart[idx], { [name]: Number(val) || 0 }, dur, {});
+          }
+        },
+      };
+
+      const api = {
+        camGame, camHUD,
+        bgCam: camGame,
+        bf: wrapChar('boyfriend'),
+        boyfriend: wrapChar('boyfriend'),
+        dad: wrapChar('dad'),
+        gf: wrapChar('gf'),
+        girlfriend: wrapChar('gf'),
+        health: 0.5,
+        FlxG: { camera: camGame, cameras: { remove() {}, add() {} }, game: { addShader() {} }, random: { float: (a, b) => a + Math.random() * (b - a) } },
+        PlayState: { instance: { add() {} }, chartingMode: false },
+        Options: { gameplayShaders: true, downscroll: Boolean(self.settings.downscroll), camZoomOnBeat: true },
+        Conductor: {
+          get crochet() { return 60000 / (self.liveBpmOverride || self.song.bpm || 120); },
+          get stepCrochet() { return 60000 / (self.liveBpmOverride || self.song.bpm || 120) / 4; },
+        },
+        FlxTween, FlxEase, BlendMode, FlxMath,
+        FlxCamera: function () { return makeDummy(); },
+        FunkinSprite: function () { return makeDummy(); },
+        CustomShader: function (name) {
+          if (name === 'bloom') return { get size() { return self.fx.bloom; }, set size(v) { self.fx.bloom = Math.max(0, Math.min(12, Number(v) || 0)); }, brightness: 1, directions: 8, quality: 4 };
+          return { tint: [], threshold: 0, gradientY: 0, gradientHeight: 0, strength: 0, speed: 0, even: true, distortion: 0, center: [0.5, 0.5], blur: 0, data: { time: { value: [] } } };
+        },
+        Type: { resolveClass: () => modchartManager, createInstance: () => modchartManager },
+        Framerate: { debugMode: 0 },
+        insert() {},
+        importScript() {},
+        executeEvent(ev) {
+          if (!ev || !ev.name) return;
+          if (ev.name === 'Cinematic Bars') {
+            self._fireEvent({ name: 'Codename FX', value1: 'bars', value2: JSON.stringify({ value: Number(ev.params?.[1]) || 0, durSec: 0.35 }) });
+          }
+        },
+        strumLines: { members: [{ notes: [], forEach() {} }, { notes: [], forEach() {} }] },
+        healthframe: makeDummy(), healthfill: makeDummy(), iconP1: makeDummy(), iconP2: makeDummy(),
+        scoreTxt: makeDummy(), missesTxt: makeDummy(), accuracyTxt: makeDummy(),
+        Math, String, Number, Array, Object,
+      };
+
+      // Expose every Codename stage layer sprite directly by its XML name
+      self.luaSprites.forEach((sp, tag) => {
+        api[tag] = wrapSprite(sp);
+      });
+
+      for (const sc of this.song.hxScripts) {
+        const rt = window.FangHScript.createRuntime(sc.code, api);
+        rt.call('create');
+        rt.call('postCreate');
+        this.hxRuntimes.push(rt);
+      }
     }
 
     _initModLua() {
@@ -946,7 +1283,7 @@
             const sp = {
               tag: String(tag), x: Number(x) || 0, y: Number(y) || 0,
               scaleX: 1, scaleY: 1, scrollX: 1, scrollY: 1, alpha: 1, color: null, blendMode: 'source-over',
-              order: 1, animated: false, img: null, visible: false,
+              camera: 'game', order: 1, animated: false, img: null, visible: false,
             };
             self.luaSprites.set(sp.tag, sp);
             assets.loadImage(imgName).then((img) => { if (img) sp.img = img; });
@@ -955,7 +1292,7 @@
             const sp = {
               tag: String(tag), x: Number(x) || 0, y: Number(y) || 0,
               scaleX: 1, scaleY: 1, scrollX: 1, scrollY: 1, alpha: 1, color: null, blendMode: 'source-over',
-              order: 2, animated: true, img: null, xmlText: null, anims: {},
+              camera: 'game', order: 2, animated: true, img: null, xmlText: null, anims: {},
               pendingAnims: [], curAnim: null, frameIdx: 0, timer: 0, visible: false,
             };
             self.luaSprites.set(sp.tag, sp);
@@ -1032,6 +1369,11 @@
             const [tag, sx = 1, sy = 1] = args;
             const sp = self.luaSprites.get(String(tag));
             if (sp) { sp.scaleX = Number(sx) || 1; sp.scaleY = Number(sy) || 1; }
+          } else if (fn === 'setObjectCamera') {
+            const [tag, cam = 'game'] = args;
+            const c = String(cam).toLowerCase().includes('hud') ? 'hud' : 'game';
+            const sp = self.luaSprites.get(String(tag));
+            if (sp) sp.camera = c;
           } else if (fn === 'setScrollFactor') {
             const [tag, sx = 1, sy = 1] = args;
             const sp = self.luaSprites.get(String(tag));
@@ -1097,6 +1439,15 @@
               if (prop === 'noAnimation' && val) {
                 n.noAnim = true;
                 if (n.fnfNoteType) self.customNoteNoAnim.add(n.fnfNoteType);
+              } else if (prop === 'texture' && val) {
+                const texName = String(val);
+                n.texture = texName;
+                if (!self.noteAtlases.has(texName) && typeof assets.loadNoteAtlas === 'function') {
+                  self.noteAtlases.set(texName, null); // mark loading
+                  assets.loadNoteAtlas(texName).then((atlas) => {
+                    self.noteAtlases.set(texName, atlas || null);
+                  });
+                }
               }
             }
           } else if (fn === 'makeLuaText') {
@@ -1176,7 +1527,14 @@
             self.tweens.delete(String(args[0]));
           } else if (fn === 'triggerEvent') {
             const [name, v1 = '', v2 = ''] = args;
-            self._executePsychEvent({ name: String(name), value1: String(v1), value2: String(v2) });
+            self._executePsychEvent({ name: String(name), value1: String(v1), value2: String(v2) }, true);
+          } else if (fn === 'addCharacterToList') {
+            const charName = args[0];
+            if (charName && typeof self.song.resolveCharacter === 'function') {
+              self.song.resolveCharacter(String(charName)).then((sprite) => {
+                if (sprite?.atlas?.img) self._warmGpuImage(sprite.atlas.img);
+              });
+            }
           } else if (fn === 'playSound') {
             const [name, vol = 1] = args;
             assets.playSound(String(name), Number(vol) || 1);
@@ -1353,6 +1711,8 @@
         else if (tw.target === '__fgBlack') this.fgOverlay.alpha = cur;
         else if (tw.target === '__bgWhite') this.bgWhite.alpha = cur;
         else if (tw.target === '__fgWhite') this.fgWhite.alpha = cur;
+        else if (tw.target === '__cnCam' && this.cnCam) this.cnCam[tw.prop] = cur;
+        else if (tw.target === '__fx' && this.fx) this.fx[tw.prop] = cur;
         else this._setLuaProp(`${tw.target}.${tw.prop}`, cur);
 
         if (p >= 1) {
@@ -1362,13 +1722,23 @@
       }
     }
 
-    _executePsychEvent(ev) {
+    _executePsychEvent(ev, fromLua = false) {
       const name = String(ev.name || '').toLowerCase();
       const v1 = String(ev.value1 || '').trim();
       const v2 = String(ev.value2 || '').trim();
 
-      // Forward to Lua scripts first (custom_events/*.lua etc.)
-      this._luaCallAll('onEvent', ev.name, ev.value1, ev.value2);
+      // Skip redundant Camera Follow Pos spam (e.g. note camera.lua calling it twice per frame!)
+      if (name === 'camera follow pos') {
+        const key = `${v1}|${v2}`;
+        if (fromLua && this._lastCamFollowKey === key) return;
+        this._lastCamFollowKey = key;
+      }
+
+      // Skip Lua onEvent broadcast for high-frequency internal triggers that Lua scripts don't listen for
+      const skipLuaBroadcast = fromLua && (name === 'camera follow pos' || name === 'play animation');
+      if (!skipLuaBroadcast) {
+        this._luaCallAll('onEvent', ev.name, ev.value1, ev.value2);
+      }
 
       // Built-in BG/FG black & white toggle fallback (only when Lua didn't define Black/Black2/White/White2)
       if (name === 'black bg toggle' || name === 'black fg toggle' || name === 'white bg toggle' || name === 'white fg toggle') {
@@ -1383,6 +1753,93 @@
           curObj.alpha = targetAlpha;
         } else {
           this.tweens.set('ev_' + key, { tag: 'ev_' + key, target: key, prop: 'alpha', from: curObj.alpha, to: targetAlpha, t: 0, dur, ease: 'linear' });
+        }
+        return;
+      }
+
+      if (name === 'codename fx' && this.fx) {
+        const kind = String(v1 || '').toLowerCase();
+        let opts = {};
+        try { opts = JSON.parse(v2 || '{}'); } catch (_) {}
+        const targetVal = Number(opts.value);
+        const dur = Number(opts.durSec) || 0;
+        if (!Number.isFinite(targetVal) || !(kind in this.fx)) return;
+        this.tweens.delete(`fx_${kind}`);
+        if (dur <= 0.02) {
+          this.fx[kind] = targetVal;
+        } else {
+          this.tweens.set(`fx_${kind}`, {
+            tag: `fx_${kind}`, target: '__fx', prop: kind,
+            from: this.fx[kind], to: targetVal, t: 0, dur, ease: 'sineinout',
+          });
+        }
+        return;
+      }
+
+      if (name === 'codename camera movement' && this.cnCam) {
+        const target = parseInt(v1, 10);
+        this.cnCam.target = Number.isFinite(target) ? target : 0;
+        let opts = {};
+        try { opts = JSON.parse(v2 || '{}'); } catch (_) {}
+        const offset = Number(opts.zoomOffset) || 0;
+        this.tweens.delete('cn_zoomOffset');
+        if (opts.snap || !opts.ease || opts.ease === 'CLASSIC') {
+          this.cnCam.zoomOffset = offset;
+          this.cnCam.snapZoom = Boolean(opts.snap);
+        } else {
+          const bpm = this.liveBpmOverride || this.song.bpm || 120;
+          const dur = Math.max(0, (Number(opts.steps) || 4) * (60 / bpm / 4));
+          this.cnCam.snapZoom = false;
+          this.tweens.set('cn_zoomOffset', {
+            tag: 'cn_zoomOffset', target: '__cnCam', prop: 'zoomOffset',
+            from: this.cnCam.zoomOffset, to: offset, t: 0, dur,
+            ease: `${String(opts.ease).toLowerCase()}${String(opts.dir || '').toLowerCase()}`,
+          });
+        }
+        return;
+      }
+
+      if (name === 'codename change stage zoom' && this.cnCam) {
+        const targetZoom = parseFloat(v1);
+        let opts = {};
+        try { opts = JSON.parse(v2 || '{}'); } catch (_) {}
+        if (!Number.isFinite(targetZoom) || targetZoom <= 0.05) return;
+        const fields = [];
+        if (opts.affectDefault) fields.push('defaultZoom');
+        if (opts.affectBf) fields.push('bfZoom');
+        if (opts.affectDad) fields.push('dadZoom');
+        if (opts.affectGf) fields.push('gfZoom');
+        for (const f of fields) {
+          const tag = `cn_${f}`;
+          this.tweens.delete(tag);
+          if (opts.shouldTween && opts.durSec > 0.02) {
+            this.tweens.set(tag, {
+              tag, target: '__cnCam', prop: f,
+              from: this.cnCam[f], to: targetZoom, t: 0, dur: opts.durSec, ease: opts.ease || 'linear',
+            });
+          } else {
+            this.cnCam[f] = targetZoom;
+          }
+        }
+        if (!opts.shouldTween && fields.length > 0) {
+          this.luaCamZoom = targetZoom;
+        }
+        return;
+      }
+
+      if (name === 'set cam zoom') {
+        const targetZoom = parseFloat(v1);
+        const [durStr, easeRaw] = String(v2 || '').split(',');
+        const dur = parseFloat(durStr) || 0;
+        const ease = (easeRaw || 'linear').trim();
+        if (Number.isFinite(targetZoom) && targetZoom > 0.05) {
+          const from = this.luaCamZoom ?? (this.song.stageData?.defaultZoom || 1.0);
+          if (dur <= 0.02) {
+            this.tweens.delete('ev_camZoom');
+            this.luaCamZoom = targetZoom;
+          } else {
+            this.tweens.set('ev_camZoom', { tag: 'ev_camZoom', target: 'camGame', prop: 'zoom', from, to: targetZoom, t: 0, dur, ease });
+          }
         }
         return;
       }
@@ -1449,13 +1906,20 @@
           }
           if (Number.isFinite(cx)) this.cameraOverrideFocus = cx < 600 ? -1 : cx > 750 ? 1 : 0;
         }
-      } else if (name === 'change character' && typeof this.song.resolveCharacter === 'function') {
+      } else if (name === 'change character' && (typeof this.song.getCachedCharacter === 'function' || typeof this.song.resolveCharacter === 'function')) {
         const slot = v1.toLowerCase();
         const charName = v2;
         if (charName) {
-          this.song.resolveCharacter(charName).then((sprite) => {
+          const applySwap = (sprite) => {
             if (!sprite) return;
-            const sd = this.song.stageData;
+            // Live Codename post-processing filter (Saturation & Contrast)
+      const sat = this.fx?.saturation ?? 1;
+      const con = this.fx?.contrast ?? 1;
+      if (Math.abs(sat - 1) > 0.02 || Math.abs(con - 1) > 0.02) {
+        ctx.filter = `saturate(${Math.max(0, sat).toFixed(2)}) contrast(${Math.max(0.2, con).toFixed(2)})`;
+      }
+
+      const sd = this.song.stageData;
             const pos = sprite.atlas?.position || [0, 0];
             if (slot === 'bf' || slot === '0' || slot === 'player') {
               this.song.playerSprite = sprite;
@@ -1477,7 +1941,17 @@
               }
             }
             if (this.cb.onCharacterChange) this.cb.onCharacterChange(this.song);
-          });
+          };
+
+          // Synchronous zero-lag swap if preloaded (normal path!)
+          const cached = typeof this.song.getCachedCharacter === 'function'
+            ? this.song.getCachedCharacter(charName)
+            : null;
+          if (cached) {
+            applySwap(cached);
+          } else if (typeof this.song.resolveCharacter === 'function') {
+            this.song.resolveCharacter(charName).then(applySwap);
+          }
         }
       }
     }
@@ -1607,6 +2081,13 @@
         );
       }
 
+      // Live Codename post-processing filter (Saturation & Contrast)
+      const sat = this.fx?.saturation ?? 1;
+      const con = this.fx?.contrast ?? 1;
+      if (Math.abs(sat - 1) > 0.02 || Math.abs(con - 1) > 0.02) {
+        ctx.filter = `saturate(${Math.max(0, sat).toFixed(2)}) contrast(${Math.max(0.2, con).toFixed(2)})`;
+      }
+
       const sd = this.song.stageData;
       const useWorldMode = Boolean(sd && (sd.hasStageJson || this.song.playerSprite || this.song.oppSprite || this.song.gfSprite));
 
@@ -1634,7 +2115,7 @@
         // Build unified z-ordered render queue (Lua sprites + GF + Dad + BF)
         const drawList = [];
         this.luaSprites.forEach((sp) => {
-          if (!sp.visible || !sp.img || sp.alpha <= 0.01) return;
+          if (!sp.visible || !sp.img || sp.alpha <= 0.01 || sp.camera === 'hud') return;
           drawList.push({ order: sp.order, type: 'lua', sp });
         });
         if (this.song.gfSprite && this.charProps.gf.alpha > 0.01) {
@@ -1672,7 +2153,19 @@
                 this._drawTintedImage(ctx, sp.img, f.x, f.y, f.w, f.h, px + fx, py + fy, dw, dh, sp.color);
               }
             } else if (!sp.animated) {
-              this._drawTintedImage(ctx, sp.img, 0, 0, sp.img.width, sp.img.height, px, py, sp.img.width * sp.scaleX, sp.img.height * sp.scaleY, sp.color);
+              const dw = sp.img.width * sp.scaleX;
+              const dh = sp.img.height * sp.scaleY;
+              const dx = sp.centerOrigin ? px + (sp.img.width - dw) * 0.5 : px;
+              const dy = sp.centerOrigin ? py + (sp.img.height - dh) * 0.5 : py;
+              if (sp.skewX && Math.abs(sp.skewX) > 0.05) {
+                const cx = dx + dw * 0.5;
+                const cy = dy + dh * 0.5;
+                ctx.translate(cx, cy);
+                ctx.transform(1, 0, Math.max(-0.5, Math.min(0.5, Math.tan((sp.skewX * Math.PI) / 180))), 1, 0, 0);
+                this._drawTintedImage(ctx, sp.img, 0, 0, sp.img.width, sp.img.height, -dw * 0.5, -dh * 0.5, dw, dh, sp.color);
+              } else {
+                this._drawTintedImage(ctx, sp.img, 0, 0, sp.img.width, sp.img.height, dx, dy, dw, dh, sp.color);
+              }
             }
             ctx.restore();
           } else if (item.type === 'gf') {
@@ -1751,6 +2244,31 @@
           ctx.translate(-w * 0.5, -h * 0.5);
         }
         this._renderHighway(ctx);
+        // Render HUD-camera Lua sprites (setObjectCamera(tag, 'hud'))
+        if (this.luaSprites && this.luaSprites.size > 0) {
+          const sx = w / 1280;
+          const sy = h / 720;
+          const hudSprites = Array.from(this.luaSprites.values())
+            .filter((sp) => sp.visible && sp.img && sp.alpha > 0.01 && sp.camera === 'hud')
+            .sort((a, b) => a.order - b.order);
+          for (const sp of hudSprites) {
+            ctx.save();
+            ctx.globalAlpha = sp.alpha * (this.luaHudAlpha ?? 1.0);
+            ctx.globalCompositeOperation = sp.blendMode || 'source-over';
+            if (sp.animated && sp.anims && sp.curAnim && sp.anims[sp.curAnim]) {
+              const a = sp.anims[sp.curAnim];
+              const f = a.frames[Math.min(a.frames.length - 1, sp.frameIdx)];
+              this._drawTintedImage(ctx, sp.img, f.x, f.y, f.w, f.h, sp.x * sx, sp.y * sy, f.w * sp.scaleX * sx, f.h * sp.scaleY * sy, sp.color);
+            } else if (!sp.animated) {
+              const dw = sp.img.width * sp.scaleX;
+              const dh = sp.img.height * sp.scaleY;
+              const dx = sp.centerOrigin ? sp.x + (sp.img.width - dw) * 0.5 : sp.x;
+              const dy = sp.centerOrigin ? sp.y + (sp.img.height - dh) * 0.5 : sp.y;
+              this._drawTintedImage(ctx, sp.img, 0, 0, sp.img.width, sp.img.height, dx * sx, dy * sy, dw * sx, dh * sy, sp.color);
+            }
+            ctx.restore();
+          }
+        }
         // Render visible Lua HUD texts (makeLuaText)
         if (this.luaTexts && this.luaTexts.size > 0) {
           const sx = w / 1280;
@@ -1848,6 +2366,29 @@
         ctx.restore();
       }
 
+      // Reset CSS filter before HUD/overlays
+      if (ctx.filter && ctx.filter !== 'none') ctx.filter = 'none';
+
+      // Soft bloom glow overlay (Bloom Effect / bloomsito shader approximation)
+      if (this.fx && this.fx.bloom > 0.25) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = Math.min(0.32, this.fx.bloom * 0.04);
+        ctx.fillStyle = '#fff5f8';
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+
+      // Cinematic letterbox bars (Codename Cinematic Bars event)
+      if (this.fx && this.fx.bars > 0.005) {
+        const barH = Math.round(h * 0.16 * Math.min(1, this.fx.bars));
+        ctx.save();
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, w, barH);
+        ctx.fillRect(0, h - barH, w, barH);
+        ctx.restore();
+      }
+
       // BG/FG Black & White toggle overlays (from PsychEngine custom_events)
       if (this.bgOverlay.alpha > 0.01) {
         ctx.save(); ctx.globalAlpha = this.bgOverlay.alpha; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); ctx.restore();
@@ -1873,6 +2414,35 @@
       ctx.restore();
     }
 
+    _warmGpuImage(img) {
+      if (!img || !this.tintCtx) return;
+      try {
+        if (this.tintCanvas.width < 16) this.tintCanvas.width = 16;
+        if (this.tintCanvas.height < 16) this.tintCanvas.height = 16;
+        const w = img.width || 1;
+        const h = img.height || 1;
+        // Draw the FULL source texture scaled into 16x16 so Chromium uploads every tile to the GPU upfront
+        this.tintCtx.drawImage(img, 0, 0, w, h, 0, 0, 16, 16);
+      } catch (_) {}
+    }
+
+    _warmUpModTextures() {
+      const seen = new Set();
+      const warm = (img) => {
+        if (!img || seen.has(img)) return;
+        seen.add(img);
+        this._warmGpuImage(img);
+      };
+      if (Array.isArray(this.song.preloadedSprites)) {
+        for (const sp of this.song.preloadedSprites) warm(sp?.atlas?.img);
+      }
+      warm(this.song.playerSprite?.atlas?.img);
+      warm(this.song.oppSprite?.atlas?.img);
+      warm(this.song.gfSprite?.atlas?.img);
+      warm(this.song.stageImage);
+      warm(this.song.defaultArrowAtlas?.img);
+    }
+
     _drawTintedImage(ctx, img, sx, sy, sw, sh, dx, dy, dw, dh, hexColor) {
       if (!hexColor || hexColor.toUpperCase() === '#FFFFFF') {
         ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
@@ -1880,10 +2450,9 @@
       }
       const tw = Math.max(1, Math.round(dw));
       const th = Math.max(1, Math.round(dh));
-      if (this.tintCanvas.width !== tw || this.tintCanvas.height !== th) {
-        this.tintCanvas.width = tw;
-        this.tintCanvas.height = th;
-      }
+      // Only grow tintCanvas to avoid reallocating GPU backing memory every frame
+      if (this.tintCanvas.width < tw) this.tintCanvas.width = tw;
+      if (this.tintCanvas.height < th) this.tintCanvas.height = th;
       const tc = this.tintCtx;
       tc.globalCompositeOperation = 'source-over';
       tc.clearRect(0, 0, tw, th);
@@ -1893,7 +2462,7 @@
       tc.fillRect(0, 0, tw, th);
       tc.globalCompositeOperation = 'destination-in';
       tc.drawImage(img, sx, sy, sw, sh, 0, 0, tw, th);
-      ctx.drawImage(this.tintCanvas, dx, dy, dw, dh);
+      ctx.drawImage(this.tintCanvas, 0, 0, tw, th, dx, dy, dw, dh);
     }
 
     _renderHighway(ctx) {
@@ -1915,26 +2484,47 @@
       }
       ctx.restore();
 
+      const defaultAtlas = this.song.defaultArrowAtlas || null;
+      const drawNoteFn = window.FangFnf?.drawNoteAtlasFrame;
+      const targetArrowSize = l.arrowRadius * 2.18;
+
       for (let i = 0; i < 4; i++) {
         if (!l.compact) {
           const flash = this.oppReceptorFlash[i];
-          this._drawArrow(
-            ctx, l.oppX + i * l.spacing, l.receptorY + this.noteYOffsets[i], i,
-            l.arrowRadius * (1 + flash * 0.14),
-            flash > 0.2 ? colors[i] : 'rgba(20, 14, 42, 0.72)',
-            flash > 0.2 ? '#fff' : INK, 0.9 * this.noteAlphaOverrides[i],
-            'normal', this.noteAngleOffsets[i]
+          const drawnOpp = defaultAtlas && drawNoteFn && drawNoteFn(
+            ctx, defaultAtlas, i, flash > 0.25 ? 'confirm' : 'static',
+            l.oppX + i * l.spacing, l.receptorY + this.noteYOffsets[i],
+            targetArrowSize * (1 + flash * 0.12),
+            0.9 * this.noteAlphaOverrides[i], this.noteAngleOffsets[i]
           );
+          if (!drawnOpp) {
+            this._drawArrow(
+              ctx, l.oppX + i * l.spacing, l.receptorY + this.noteYOffsets[i], i,
+              l.arrowRadius * (1 + flash * 0.14),
+              flash > 0.2 ? colors[i] : 'rgba(20, 14, 42, 0.72)',
+              flash > 0.2 ? '#fff' : INK, 0.9 * this.noteAlphaOverrides[i],
+              'normal', this.noteAngleOffsets[i]
+            );
+          }
         }
 
         const pFlash = Math.max(this.receptorFlash[i], this.laneHeld[i] ? 0.55 : 0);
-        this._drawArrow(
-          ctx, l.playerX + i * l.spacing, l.receptorY + this.noteYOffsets[i + 4], i,
-          l.arrowRadius * (this.laneHeld[i] ? 0.92 : 1 + pFlash * 0.1),
-          pFlash > 0.2 ? colors[i] : 'rgba(20, 14, 42, 0.72)',
-          pFlash > 0.2 ? '#fff' : '#d6d0f5', this.noteAlphaOverrides[i + 4],
-          'normal', this.noteAngleOffsets[i + 4]
+        const recKind = this.receptorFlash[i] > 0.35 ? 'confirm' : this.laneHeld[i] ? 'press' : 'static';
+        const drawnPly = defaultAtlas && drawNoteFn && drawNoteFn(
+          ctx, defaultAtlas, i, recKind,
+          l.playerX + i * l.spacing, l.receptorY + this.noteYOffsets[i + 4],
+          targetArrowSize * (this.laneHeld[i] ? 0.94 : 1 + pFlash * 0.08),
+          this.noteAlphaOverrides[i + 4], this.noteAngleOffsets[i + 4]
         );
+        if (!drawnPly) {
+          this._drawArrow(
+            ctx, l.playerX + i * l.spacing, l.receptorY + this.noteYOffsets[i + 4], i,
+            l.arrowRadius * (this.laneHeld[i] ? 0.92 : 1 + pFlash * 0.1),
+            pFlash > 0.2 ? colors[i] : 'rgba(20, 14, 42, 0.72)',
+            pFlash > 0.2 ? '#fff' : '#d6d0f5', this.noteAlphaOverrides[i + 4],
+            'normal', this.noteAngleOffsets[i + 4]
+          );
+        }
       }
 
       if (!this.chart) return;
@@ -1945,38 +2535,75 @@
         if (n.missed && songTime > n.time + 450) continue;
 
         const baseX = n.side === 'player' ? l.playerX : l.oppX;
-        const x = baseX + n.lane * l.spacing;
         const dt = n.time - songTime;
-        const y = l.receptorY + dt * speedPxPerMs * dir;
+        const mc = this.modchart ? this.modchart[n.side === 'player' ? 1 : 0] : null;
+        let modX = 0;
+        let modY = 0;
+        if (mc) {
+          const songSec = songTime * 0.001;
+          if (Math.abs(mc.drunk) > 0.01) modX += Math.sin(songSec * 2.2 + n.lane * 0.8 + dt * 0.0025) * 18 * mc.drunk;
+          if (Math.abs(mc.wave) > 0.01) modY += Math.sin(songSec * 3.0 + n.lane * 0.9) * 14 * mc.wave;
+          const distNorm = Math.max(0, Math.min(1.5, Math.abs(dt) / 900));
+          if (Math.abs(mc.boost) > 0.01) modY += Math.sin(distNorm * Math.PI * 0.5) * 14 * mc.boost * dir;
+          if (Math.abs(mc.brake) > 0.01) modY -= Math.sin(distNorm * Math.PI * 0.5) * 10 * mc.brake * dir;
+        }
+        const x = baseX + n.lane * l.spacing + modX;
+        const y = l.receptorY + dt * speedPxPerMs * dir + modY;
 
         const tailEndY = l.receptorY + (dt + (n.sustain || 0)) * speedPxPerMs * dir;
         if (y > this.height + 140 && tailEndY > this.height + 140) continue;
         if (y < -140 && tailEndY < -140) continue;
 
+        const noteAtlas = (n.texture && this.noteAtlases.get(n.texture)) || defaultAtlas;
+
         if (n.sustain > 60 && n.noteType !== 'mine') {
           const startY = n.hit ? l.receptorY : y;
           const tailW = l.arrowRadius * 0.56;
+          const alpha = (n.missed ? 0.28 : 0.78) * this.noteAlphaOverrides[n.side === 'player' ? n.lane + 4 : n.lane];
           ctx.save();
-          ctx.globalAlpha = n.missed ? 0.28 : 0.78;
-          ctx.fillStyle = n.noteType === 'gold' ? '#ffde3b' : colors[n.lane];
-          ctx.strokeStyle = INK;
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.roundRect(x - tailW * 0.5, Math.min(startY, tailEndY), tailW, Math.abs(tailEndY - startY), tailW * 0.4);
-          ctx.fill();
-          ctx.stroke();
+          ctx.globalAlpha = alpha;
+          const holdFrame = noteAtlas?.lanes?.[n.lane]?.hold?.[0];
+          const endFrame = noteAtlas?.lanes?.[n.lane]?.holdEnd?.[0];
+          if (holdFrame && noteAtlas?.img) {
+            const topY = Math.min(startY, tailEndY);
+            const barH = Math.abs(tailEndY - startY);
+            const drawW = l.arrowRadius * 0.68;
+            ctx.drawImage(noteAtlas.img, holdFrame.x, holdFrame.y, holdFrame.w, holdFrame.h, x - drawW * 0.5, topY, drawW, Math.max(1, barH));
+            if (endFrame) {
+              const eh = drawW * (endFrame.h / Math.max(1, endFrame.w));
+              ctx.save();
+              ctx.translate(x, tailEndY);
+              if (dir === -1) ctx.scale(1, -1);
+              ctx.drawImage(noteAtlas.img, endFrame.x, endFrame.y, endFrame.w, endFrame.h, -drawW * 0.5, 0, drawW, eh);
+              ctx.restore();
+            }
+          } else {
+            ctx.fillStyle = n.noteType === 'gold' ? '#ffde3b' : colors[n.lane];
+            ctx.strokeStyle = INK;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.roundRect(x - tailW * 0.5, Math.min(startY, tailEndY), tailW, Math.abs(tailEndY - startY), tailW * 0.4);
+            ctx.fill();
+            ctx.stroke();
+          }
           ctx.restore();
         }
 
         if (!n.hit) {
           const slotIdx = n.side === 'player' ? n.lane + 4 : n.lane;
-          this._drawArrow(
-            ctx, x, y, n.lane, l.arrowRadius * 0.98,
-            colors[n.lane], INK,
-            (n.missed ? 0.3 : 1) * this.noteAlphaOverrides[slotIdx],
-            n.noteType || 'normal',
-            this.noteAngleOffsets[slotIdx]
+          const alpha = (n.missed ? 0.3 : 1) * this.noteAlphaOverrides[slotIdx];
+          const drawnNote = (n.noteType || 'normal') === 'normal' && noteAtlas && drawNoteFn && drawNoteFn(
+            ctx, noteAtlas, n.lane, 'note',
+            x, y, targetArrowSize, alpha, this.noteAngleOffsets[slotIdx]
           );
+          if (!drawnNote) {
+            this._drawArrow(
+              ctx, x, y, n.lane, l.arrowRadius * 0.98,
+              colors[n.lane], INK, alpha,
+              n.noteType || 'normal',
+              this.noteAngleOffsets[slotIdx]
+            );
+          }
         }
       }
     }

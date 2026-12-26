@@ -80,32 +80,63 @@
     }
   }
 
-  // Split a dropped/picked folder into individual mod packages if user selected a parent `mods/` folder
+  // Split dropped/picked files into individual mod packages!
+  // Handles:
+  //   1. Single mod folder:        Elevator/data/...
+  //   2. Multiple dropped folders: Elevator/data/... + LemmeAsk/data/...
+  //   3. Parent `mods/` folder:    mods/Elevator/data/... + mods/LemmeAsk/data/...
+  const MOD_MARKERS = new Set([
+    'data', 'songs', 'characters', 'stages', 'images',
+    'pack.json', 'weeks', 'custom_events', 'custom_notetypes', 'sounds',
+  ]);
+
   function splitModRoots(rawFiles) {
     const files = Array.from(rawFiles || []);
     if (!files.length) return [];
 
-    // Check if files look like <root>/<modName>/(data|songs|pack.json|characters)/...
-    const modGroups = new Map();
-    let hasRootData = false;
+    // Collect distinct top-level folder names (parts[0])
+    const topFolders = new Set();
+    let hasSubModMarkers = false;
+    let hasDirectMarkers = false;
 
     for (const f of files) {
       const rel = normPath(f.webkitRelativePath || f._relPath || f.name);
       const parts = rel.split('/');
-      const top2 = (parts[1] || '').toLowerCase();
-      if (['data', 'songs', 'characters', 'stages', 'images', 'pack.json', 'weeks'].includes(top2)) {
-        hasRootData = true;
-      }
-      if (parts.length >= 3 && ['data', 'songs', 'characters', 'stages', 'images', 'pack.json', 'weeks', 'custom_events'].includes((parts[2] || '').toLowerCase())) {
-        const modKey = parts[1];
-        if (!modGroups.has(modKey)) modGroups.set(modKey, []);
-        modGroups.get(modKey).push(f);
-      }
+      if (parts.length >= 2) topFolders.add(parts[0]);
+      const p1 = (parts[1] || '').toLowerCase();
+      const p2 = (parts[2] || '').toLowerCase();
+      if (MOD_MARKERS.has(p1)) hasDirectMarkers = true;
+      if (parts.length >= 3 && MOD_MARKERS.has(p2)) hasSubModMarkers = true;
     }
 
-    if (!hasRootData && modGroups.size >= 1) {
-      return Array.from(modGroups.values());
+    // Case 2: Multiple separate mod folders dragged & dropped together
+    if (topFolders.size > 1) {
+      const groups = new Map();
+      for (const f of files) {
+        const rel = normPath(f.webkitRelativePath || f._relPath || f.name);
+        const top = rel.split('/')[0];
+        if (!groups.has(top)) groups.set(top, []);
+        groups.get(top).push(f);
+      }
+      return Array.from(groups.values());
     }
+
+    // Case 3: Single parent `mods/` folder containing multiple mod subfolders
+    if (!hasDirectMarkers && hasSubModMarkers) {
+      const groups = new Map();
+      for (const f of files) {
+        const rel = normPath(f.webkitRelativePath || f._relPath || f.name);
+        const parts = rel.split('/');
+        if (parts.length >= 3) {
+          const modKey = parts[1];
+          if (!groups.has(modKey)) groups.set(modKey, []);
+          groups.get(modKey).push(f);
+        }
+      }
+      if (groups.size >= 1) return Array.from(groups.values());
+    }
+
+    // Case 1: Single mod folder
     return [files];
   }
 
@@ -163,6 +194,7 @@
       this.textCache = new Map();
       this.imageCache = new Map();
       this.animCache = new Map();
+      this.noteAtlasCache = new Map();
       this.soundCache = new Map();
 
       for (const file of Array.from(rawFiles || [])) {
@@ -320,10 +352,30 @@
       return loaded;
     }
 
+    async loadNoteAtlas(name) {
+      const clean = lowerPath(name).replace(/\.(png|xml|webp|jpg)$/i, '');
+      if (!clean) return null;
+      if (this.noteAtlasCache.has(clean)) return this.noteAtlasCache.get(clean);
+      const res = await this.loadAnimatedSprite(clean);
+      if (!res || !window.FangFnf?.parseNoteAtlas) {
+        this.noteAtlasCache.set(clean, null);
+        return null;
+      }
+      try {
+        const atlas = window.FangFnf.parseNoteAtlas(res.xmlText, res.img);
+        this.noteAtlasCache.set(clean, atlas);
+        return atlas;
+      } catch (_) {
+        this.noteAtlasCache.set(clean, null);
+        return null;
+      }
+    }
+
     dispose() {
       this.textCache.clear();
       this.imageCache.clear();
       this.animCache.clear();
+      this.noteAtlasCache.clear();
       this.soundCache.clear();
     }
   }
@@ -333,12 +385,22 @@
     if (packJson && packJson.name) return String(packJson.name).toUpperCase();
     const first = vfs.entries[0]?.rel || '';
     if (first.includes('/')) {
-      const top = first.split('/')[0];
-      if (!['data', 'songs', 'images', 'characters', 'stages'].includes(top.toLowerCase())) {
-        return top.replace(/[_-]+/g, ' ').toUpperCase();
+      const parts = first.split('/');
+      for (const p of parts) {
+        if (!MOD_MARKERS.has(p.toLowerCase()) && p.toLowerCase() !== 'mods') {
+          return p.replace(/[_-]+/g, ' ').toUpperCase();
+        }
       }
     }
     return 'FNF MOD PACK';
+  }
+
+  function detectModKey(vfs, modName) {
+    const first = vfs.entries[0]?.rel || '';
+    const parts = first.split('/');
+    if (parts.length >= 2 && parts[0].toLowerCase() === 'mods') return slug(parts[1]);
+    if (parts.length >= 2 && !MOD_MARKERS.has(parts[0].toLowerCase())) return slug(parts[0]);
+    return slug(modName);
   }
 
   function parseEventsList(rawJson) {
@@ -381,6 +443,7 @@
     const packFile = vfs.findSuffix('pack.json');
     const packJson = packFile ? await vfs.readJson(packFile) : null;
     const modName = detectModName(vfs, packJson);
+    const modKey = detectModKey(vfs, modName);
     const modColor = rgbToCss(packJson?.color, '#ffde3b');
     let packIconDataUrl = null;
     const packPng = vfs.findSuffix('pack.png');
@@ -412,17 +475,36 @@
       }
     }
 
-    // 3. Index characters/*.json & stages/*.json
+    // 3. Index characters/*.json (Psych) + data/characters/*.xml (Codename) & stages/*.json (Psych) + data/stages/*.xml (Codename)
     const charJsonMap = new Map();
     vfs.match(/(^|\/)characters\/[^/]+\.json$/i).forEach((e) => {
       charJsonMap.set(stripExt(e.name).toLowerCase(), e.file);
       charJsonMap.set(slug(stripExt(e.name)), e.file);
     });
 
+    const charXmlMap = new Map();
+    vfs.match(/(^|\/)data\/characters\/[^/]+\.xml$/i).forEach((e) => {
+      const k = stripExt(e.name).toLowerCase();
+      // Prefer mod's own character XML over assets/ base character XML
+      if (!charXmlMap.has(k) || !e.path.includes('/assets/')) {
+        charXmlMap.set(k, e.file);
+        charXmlMap.set(slug(k), e.file);
+      }
+    });
+
     const stageJsonMap = new Map();
     vfs.match(/(^|\/)stages\/[^/]+\.json$/i).forEach((e) => {
       stageJsonMap.set(stripExt(e.name).toLowerCase(), e.file);
       stageJsonMap.set(slug(stripExt(e.name)), e.file);
+    });
+
+    const stageXmlMap = new Map();
+    vfs.match(/(^|\/)data\/stages\/[^/]+\.xml$/i).forEach((e) => {
+      const k = stripExt(e.name).toLowerCase();
+      if (!stageXmlMap.has(k) || !e.path.includes('/assets/')) {
+        stageXmlMap.set(k, e.file);
+        stageXmlMap.set(slug(k), e.file);
+      }
     });
 
     // 4. Index stage image candidates
@@ -488,7 +570,16 @@
       if (characterCache.has(key)) return characterCache.get(key);
 
       const jsonFile = charJsonMap.get(key) || charJsonMap.get(slug(key));
-      const charDef = jsonFile ? await vfs.readJson(jsonFile) : null;
+      let charDef = jsonFile ? await vfs.readJson(jsonFile) : null;
+
+      // Codename Engine fallback: data/characters/<name>.xml
+      if (!charDef && window.FangFnf?.parseCodenameCharacterXml) {
+        const cXmlFile = charXmlMap.get(key) || charXmlMap.get(slug(key));
+        if (cXmlFile) {
+          const cXmlTxt = await vfs.readText(cXmlFile);
+          if (cXmlTxt) charDef = window.FangFnf.parseCodenameCharacterXml(cXmlTxt, charName);
+        }
+      }
 
       let pngFile = null;
       let xmlFile = null;
@@ -597,7 +688,7 @@
         audioBuckets.get(compactKey(header.song)) ||
         null;
 
-      const songId = `mod-${slug(modName)}-${slug(folderName)}`;
+      const songId = `mod-${modKey}-${slug(folderName)}`;
       const title = String(header.song || folderName).toUpperCase();
       const bpm = Number(header.bpm) || 120;
       const p1 = String(header.player1 || 'bf');
@@ -681,6 +772,36 @@
             luaScripts.push({ name: se.file.name, code: await vfs.readText(se.file) });
           }
 
+          // Preload ALL mid-song characters referenced by addCharacterToList(...) or Change Character events
+          const extraCharNames = new Set();
+          for (const ev of parsed.events || []) {
+            if (String(ev.name || '').toLowerCase() === 'change character' && ev.value2) {
+              extraCharNames.add(String(ev.value2).trim());
+            }
+          }
+          for (const sc of luaScripts) {
+            const code = sc.code || '';
+            // Match addCharacterToList('name', ...)
+            for (const m of code.matchAll(/addCharacterToList\s*\(\s*['"]([^'"]+)['"]/gi)) {
+              if (m[1]) extraCharNames.add(m[1].trim());
+            }
+            // Match triggerEvent('Change Character', ..., 'name')
+            for (const m of code.matchAll(/triggerEvent\s*\(\s*['"]Change Character['"]\s*,\s*[^,]+,\s*['"]([^'"]+)['"]/gi)) {
+              if (m[1]) extraCharNames.add(m[1].trim());
+            }
+          }
+          const preloadedExtras = await Promise.all(
+            Array.from(extraCharNames).map((n) => resolveCharacter(n))
+          );
+
+          // Load default custom note/arrow skin from song.arrowSkin or NOTE_assets if mod ships one
+          let defaultArrowAtlas = null;
+          if (parsed.arrowSkin) {
+            defaultArrowAtlas = await vfs.loadNoteAtlas(parsed.arrowSkin);
+          } else {
+            defaultArrowAtlas = await vfs.loadNoteAtlas('NOTE_assets');
+          }
+
           // Preload small mod sound effects
           await vfs.preloadSmallSounds();
 
@@ -688,13 +809,20 @@
           songObj.playerSprite = playerSprite;
           songObj.oppSprite = oppSprite;
           songObj.gfSprite = showGf ? gfSprite : null;
+          songObj.preloadedSprites = [playerSprite, oppSprite, showGf ? gfSprite : null, ...preloadedExtras].filter(Boolean);
           songObj.stageData = stageData;
           songObj.stageImage = stageData.image;
+          songObj.defaultArrowAtlas = defaultArrowAtlas;
+          songObj.getCachedCharacter = (name) => {
+            if (!name) return null;
+            return characterCache.get(String(name).toLowerCase()) || null;
+          };
           songObj.resolveCharacter = resolveCharacter;
           songObj.modAssets = {
             luaScripts,
             loadImage: (name) => vfs.loadImage(name),
             loadAnimatedSprite: (name) => vfs.loadAnimatedSprite(name),
+            loadNoteAtlas: (name) => vfs.loadNoteAtlas(name),
             playSound: async (name, vol = 1.0) => {
               const buf = await vfs.loadSound(name);
               if (buf) window.FangAudio.playSfxBuffer(buf, Number(vol) || 1);
@@ -707,6 +835,247 @@
       };
 
       songs.push(songObj);
+    }
+
+    // 8b. Discover Codename Engine songs: songs/<song>/charts/*.json (+ meta.json + song/Inst+Voices)
+    const cnChartEntries = vfs.match(/(^|\/)songs\/([^/]+)\/charts\/[^/]+\.json$/i);
+    const cnBuckets = new Map();
+    for (const e of cnChartEntries) {
+      const m = e.path.match(/(?:^|\/)songs\/([^/]+)\/charts\/([^/]+)\.json$/i);
+      if (!m) continue;
+      const folderName = m[1];
+      const diff = m[2].toLowerCase();
+      if (!cnBuckets.has(folderName)) {
+        cnBuckets.set(folderName, { folderName, charts: new Map(), metaFile: null, eventsFile: null, inst: null, voices: null });
+      }
+      cnBuckets.get(folderName).charts.set(diff, e.file);
+    }
+    for (const [folderName, bucket] of cnBuckets.entries()) {
+      const esc = folderName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      bucket.metaFile = vfs.match(new RegExp(`(^|/)songs/${esc}/meta\\.json$`, 'i'))[0]?.file || null;
+      bucket.eventsFile = vfs.match(new RegExp(`(^|/)songs/${esc}/events\\.json$`, 'i'))[0]?.file || null;
+      const audioFiles = vfs.match(new RegExp(`(^|/)songs/${esc}/song/[^/]+\\.(ogg|mp3|wav|m4a|flac)$`, 'i'));
+      for (const ae of audioFiles) {
+        classifyAudioFileIntoBucket(bucket, ae.name, ae.file);
+      }
+
+      const meta = bucket.metaFile ? await vfs.readJson(bucket.metaFile) : null;
+      const sampleFile = bucket.charts.get('normal') || bucket.charts.get('hard') || bucket.charts.get('easy') || Array.from(bucket.charts.values())[0];
+      if (!sampleFile) continue;
+      const sampleJson = await vfs.readJson(sampleFile);
+      if (!sampleJson || !Array.isArray(sampleJson.strumLines)) continue;
+
+      const songId = `cn-${modKey}-${slug(folderName)}`;
+      const title = String(meta?.displayName || folderName).toUpperCase();
+      const bpm = Number(meta?.bpm || sampleJson.bpm) || 120;
+      const color = meta?.color || modColor;
+      const oppLine = sampleJson.strumLines.find((s) => s.position === 'dad' || Number(s.type) === 0);
+      const p2 = String(oppLine?.characters?.[0] || meta?.icon || 'dad');
+
+      const cnSongObj = {
+        id: songId,
+        title,
+        opponentId: 'vex',
+        opponentName: p2.toUpperCase(),
+        opponentRole: `${modName} (Codename)`,
+        genre: bucket.voices ? 'CODENAME DUAL-STEM' : bucket.inst ? 'CODENAME INST' : 'CODENAME CHART',
+        bpm,
+        color,
+        stageTheme: 'arena',
+        synthStyle: 'funk',
+        isCustom: true,
+        isModSong: true,
+        modName,
+        hasAudioMatch: Boolean(bucket.inst || bucket.voices),
+        description: `${modName} (Codename Engine) • ${title} • ${Array.from(bucket.charts.keys()).join('/').toUpperCase()}`,
+        ensureLoaded: async (diff = 'normal') => {
+          const cFile = bucket.charts.get(diff) || bucket.charts.get('hard') || sampleFile;
+          const cJson = await vfs.readJson(cFile);
+          const parsed = window.FangFnf.parseCodenameChart(cJson, meta, title);
+
+          if ((bucket.inst || bucket.voices) && !window.FangAudio.hasStemsForSong(songId)) {
+            window.FangAudio.ensureContext();
+            const stems = {};
+            const decode = async (f) => f ? await window.FangAudio.decodeAudioBlobOrFile(f, null) : null;
+            [stems.inst, stems.voices] = await Promise.all([decode(bucket.inst), decode(bucket.voices)]);
+            if (stems.inst || stems.voices) window.FangAudio.setSongStems(songId, stems);
+          }
+
+          const stageData = await resolveStage(parsed.stage);
+          // Load FULL Codename stage XML (all background/foreground layers, z-order, scroll, scale, hx hints)
+          const stgXmlFile = stageXmlMap.get(parsed.stage.toLowerCase()) || stageXmlMap.get(slug(parsed.stage));
+          if (stgXmlFile) {
+            const stgTxt = await vfs.readText(stgXmlFile);
+            const stgDoc = stgTxt ? new DOMParser().parseFromString(stgTxt, 'application/xml') : null;
+            const stgEl = stgDoc?.querySelector('stage');
+            if (stgEl) {
+              stageData.isCodenameStage = true;
+              stageData.hasStageJson = true;
+              stageData.image = null; // do NOT draw fallback random stage PNG behind Codename layers!
+              const z = Number(stgEl.getAttribute('zoom'));
+              if (Number.isFinite(z) && z > 0) stageData.defaultZoom = z;
+              const pz = Number(stgEl.getAttribute('playerZoom'));
+              const oz = Number(stgEl.getAttribute('opponentZoom'));
+              const gz = Number(stgEl.getAttribute('gfZoom'));
+              stageData.playerZoom = Number.isFinite(pz) && pz > 0 ? pz : stageData.defaultZoom;
+              stageData.opponentZoom = Number.isFinite(oz) && oz > 0 ? oz : stageData.defaultZoom;
+              stageData.gfZoom = Number.isFinite(gz) && gz > 0 ? gz : stageData.defaultZoom;
+
+              // Codename default stage anchors (PlayState defaults)
+              stageData.boyfriend = [770, 100];
+              stageData.girlfriend = [400, 130];
+              stageData.opponent = [100, 100];
+
+              // Read exact static hints from companion data/stages/<stage>.hx if present
+              const hxHints = {
+                charAlpha: { bf: 1, dad: 1, gf: 1 },
+                charCamOffset: { bf: [0, 0], dad: [0, 0], gf: [0, 0] },
+                sprites: {},
+              };
+              const stgHxFile = vfs.findSuffix(`data/stages/${parsed.stage.toLowerCase()}.hx`);
+              if (stgHxFile) {
+                const hxTxt = (await vfs.readText(stgHxFile)) || '';
+                for (const m of hxTxt.matchAll(/\b(bf|boyfriend|dad|gf|girlfriend)\.alpha\s*=\s*([0-9.]+)/gi)) {
+                  const who = m[1].toLowerCase();
+                  const val = Math.max(0, Math.min(1, Number(m[2])));
+                  if (who === 'bf' || who === 'boyfriend') hxHints.charAlpha.bf = val;
+                  else if (who === 'dad') hxHints.charAlpha.dad = val;
+                  else hxHints.charAlpha.gf = val;
+                }
+                for (const m of hxTxt.matchAll(/\b(bf|boyfriend|dad|gf|girlfriend)\.cameraOffset\.(x|y)\s*([+\-]?)=\s*([+\-]?[0-9.]+)/gi)) {
+                  const who = m[1].toLowerCase();
+                  const key = (who === 'bf' || who === 'boyfriend') ? 'bf' : who === 'dad' ? 'dad' : 'gf';
+                  const axis = m[2].toLowerCase() === 'x' ? 0 : 1;
+                  const op = m[3];
+                  const val = Number(m[4]);
+                  if (Number.isFinite(val)) {
+                    if (op === '+') hxHints.charCamOffset[key][axis] += val;
+                    else if (op === '-') hxHints.charCamOffset[key][axis] -= val;
+                    else hxHints.charCamOffset[key][axis] = val;
+                  }
+                }
+                for (const m of hxTxt.matchAll(/\b([A-Za-z_]\w*)\.alpha\s*=\s*([0-9.]+)/gi)) {
+                  const k = m[1];
+                  if (!['bf', 'boyfriend', 'dad', 'gf', 'girlfriend', 'camHUD', 'camGame'].includes(k)) {
+                    (hxHints.sprites[k] ||= {}).alpha = Math.max(0, Math.min(1, Number(m[2])));
+                  }
+                }
+                for (const m of hxTxt.matchAll(/\b([A-Za-z_]\w*)\.blend\s*=\s*BlendMode\.([A-Z_]+)/gi)) {
+                  const bm = m[2].toLowerCase();
+                  const canvasBlend = bm === 'add' ? 'lighter' : bm === 'screen' ? 'screen' : bm === 'multiply' ? 'multiply' : bm === 'overlay' ? 'overlay' : 'source-over';
+                  (hxHints.sprites[m[1]] ||= {}).blendMode = canvasBlend;
+                }
+                for (const m of hxTxt.matchAll(/\b([A-Za-z_]\w*)\.camera\s*=\s*camHUD/gi)) {
+                  (hxHints.sprites[m[1]] ||= {}).camera = 'hud';
+                }
+              }
+              stageData.charAlphaDefaults = hxHints.charAlpha;
+              stageData.charCamOffsets = hxHints.charCamOffset;
+
+              // Parse exact z-order of every <sprite>, <girlfriend/>, <dad/>, <boyfriend/> node
+              const folder = stgEl.getAttribute('folder') || '';
+              const layers = [];
+              let orderIdx = 1;
+              stageData.charOrders = { gf: 6, dad: 9, bf: 10 };
+
+              for (const node of Array.from(stgEl.children)) {
+                const tag = node.tagName.toLowerCase();
+                if (tag === 'girlfriend' || tag === 'gf') {
+                  const gx = Number(node.getAttribute('x'));
+                  const gy = Number(node.getAttribute('y'));
+                  if (Number.isFinite(gx)) stageData.girlfriend[0] = gx;
+                  if (Number.isFinite(gy)) stageData.girlfriend[1] = gy;
+                  stageData.charOrders.gf = orderIdx++;
+                } else if (tag === 'dad' || tag === 'opponent') {
+                  const dx = Number(node.getAttribute('x'));
+                  const dy = Number(node.getAttribute('y'));
+                  if (Number.isFinite(dx)) stageData.opponent[0] = dx;
+                  if (Number.isFinite(dy)) stageData.opponent[1] = dy;
+                  stageData.charOrders.dad = orderIdx++;
+                } else if (tag === 'boyfriend' || tag === 'bf') {
+                  const bx = Number(node.getAttribute('x'));
+                  const by = Number(node.getAttribute('y'));
+                  if (Number.isFinite(bx)) stageData.boyfriend[0] = bx;
+                  if (Number.isFinite(by)) stageData.boyfriend[1] = by;
+                  stageData.charOrders.bf = orderIdx++;
+                } else if (tag === 'sprite' || tag === 'sparrow') {
+                  const sprName = node.getAttribute('name') || `spr_${orderIdx}`;
+                  const sprFile = node.getAttribute('sprite') || sprName;
+                  const img = await vfs.loadImage(`${folder}${sprFile}`);
+                  if (!img) { orderIdx++; continue; }
+                  const scroll = node.getAttribute('scroll');
+                  const sx = Number(node.getAttribute('scrollx') ?? scroll ?? 1);
+                  const sy = Number(node.getAttribute('scrolly') ?? scroll ?? 1);
+                  const sc = node.getAttribute('scale');
+                  const scX = Number(node.getAttribute('scalex') ?? sc ?? 1);
+                  const scY = Number(node.getAttribute('scaley') ?? sc ?? 1);
+                  const alphaAttr = node.getAttribute('alpha');
+                  const hint = hxHints.sprites[sprName] || {};
+                  layers.push({
+                    tag: sprName,
+                    img,
+                    x: Number(node.getAttribute('x')) || 0,
+                    y: Number(node.getAttribute('y')) || 0,
+                    scrollX: Number.isFinite(sx) ? sx : 1,
+                    scrollY: Number.isFinite(sy) ? sy : 1,
+                    scaleX: Number.isFinite(scX) ? scX : 1,
+                    scaleY: Number.isFinite(scY) ? scY : 1,
+                    alpha: hint.alpha !== undefined ? hint.alpha : (alphaAttr !== null ? Number(alphaAttr) : 1),
+                    blendMode: hint.blendMode || 'source-over',
+                    camera: hint.camera || (sx === 0 && sy === 0 ? 'hud' : 'game'),
+                    order: orderIdx++,
+                    animated: false,
+                    visible: true,
+                    color: null,
+                    centerOrigin: true,
+                  });
+                }
+              }
+              stageData.codenameLayers = layers;
+            }
+          }
+
+          const showGf = parsed.gfVersion && parsed.gfVersion.toLowerCase() !== 'none';
+          const [playerSprite, oppSprite, gfSprite] = await Promise.all([
+            resolveCharacter(parsed.player1),
+            resolveCharacter(parsed.player2),
+            showGf ? resolveCharacter(parsed.gfVersion) : Promise.resolve(null),
+          ]);
+
+          // Collect companion Codename Engine .hx scripts (stage + song scripts)
+          const hxScripts = [];
+          const stageHxPath = `data/stages/${parsed.stage.toLowerCase()}.hx`;
+          const stageHxFile = vfs.findSuffix(stageHxPath);
+          if (stageHxFile) {
+            const code = await vfs.readText(stageHxFile);
+            if (code) hxScripts.push({ name: stageHxPath, code });
+          }
+          for (const [k, f] of vfs.byLower.entries()) {
+            if (!k.endsWith('.hx')) continue;
+            if (k.includes('debug_tools') || k.includes('cutscene-end')) continue;
+            if (k.includes(`songs/${parsed.stage.toLowerCase()}/`) || k.includes(`songs/${cnSongId}/`) || /\/songs\/[^/]+\.hx$/.test(k)) {
+              if (k.includes('stage_cammovement') || k.includes('stage_camzooming')) continue; // handled natively
+              const code = await vfs.readText(f);
+              if (code) hxScripts.push({ name: k, code });
+            }
+          }
+
+          cnSongObj.playerSprite = playerSprite;
+          cnSongObj.oppSprite = oppSprite;
+          cnSongObj.gfSprite = showGf ? gfSprite : null;
+          cnSongObj.stageData = stageData;
+          cnSongObj.stageImage = stageData.image;
+          cnSongObj.hxScripts = hxScripts;
+          cnSongObj.defaultArrowAtlas = await vfs.loadNoteAtlas('NOTE_assets');
+          cnSongObj.preloadedSprites = [playerSprite, oppSprite, showGf ? gfSprite : null].filter(Boolean);
+          cnSongObj.getCachedCharacter = (name) => characterCache.get(String(name || '').toLowerCase()) || null;
+          cnSongObj.resolveCharacter = resolveCharacter;
+          return parsed;
+        },
+        buildChart: () => ({ notes: [], events: [], sections: [], durationMs: 60000 }),
+      };
+
+      songs.push(cnSongObj);
     }
 
     // Sort songs by official weeks/*.json order when available
@@ -722,14 +1091,15 @@
     }
 
     return {
-      id: 'modpack-' + slug(modName) + '-' + Date.now(),
+      id: 'modpack-' + modKey + '-' + Date.now(),
+      modKey,
       modName,
       description: packJson?.description || '',
       accentColor: modColor,
       packIconDataUrl,
       songs,
-      characterCount: charJsonMap.size,
-      stageCount: stageJsonMap.size,
+      characterCount: charJsonMap.size + charXmlMap.size,
+      stageCount: stageJsonMap.size + stageXmlMap.size,
       luaScriptCount: totalLuaCount,
       audioFolderCount: audioBuckets.size,
       warnings,

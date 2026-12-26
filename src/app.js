@@ -913,8 +913,8 @@
       }
 
       for (const pack of packs) {
-        // Replace existing mod with same name if re-loaded
-        const existing = loadedMods.find((m) => m.modName === pack.modName);
+        // Replace ONLY the exact same mod folder (by modKey), never colliding generic names
+        const existing = loadedMods.find((m) => m.modKey && pack.modKey && m.modKey === pack.modKey);
         if (existing) {
           existing.dispose();
           loadedMods = loadedMods.filter((m) => m.id !== existing.id);
@@ -976,7 +976,7 @@
 
     const looksLikeModFolder = files.some((f) => {
       const p = (f.webkitRelativePath || f._relPath || '').replace(/\\/g, '/').toLowerCase();
-      return p.includes('/data/') || p.includes('/songs/') || p.includes('/characters/') || p.endsWith('/pack.json');
+      return p.includes('/data/') || p.includes('/songs/') || p.includes('/characters/') || p.includes('/stages/') || p.endsWith('/pack.json');
     });
 
     if (looksLikeModFolder) {
