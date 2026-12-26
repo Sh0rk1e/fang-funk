@@ -291,6 +291,34 @@
         }
       },
 
+      getWorldDrawSpec(worldX, worldY, flipForPlayer = false) {
+        const entry = this.atlas.animations[this.anim] || this.atlas.animations.idle;
+        if (!entry || !entry.frames || !entry.frames.length) return null;
+        const f = entry.frames[Math.min(entry.frames.length - 1, this.frameIdx)];
+        const scale = this.scale || 1.0;
+        const [animOx, animOy] = entry.offsets || [0, 0];
+        const doFlip = flipForPlayer ? !this.flipX : this.flipX;
+        const drawW = f.w * scale;
+        const drawH = f.h * scale;
+        const fx = -f.frameX * scale;
+        const fy = -f.frameY * scale;
+        const cx = worldX + (this.atlas.refWidth * scale) * 0.5;
+        const x = worldX - animOx * (doFlip ? -1 : 1);
+        const y = worldY - animOy;
+        return {
+          img: this.atlas.img,
+          f,
+          scale,
+          doFlip,
+          cx,
+          dx: x + fx,
+          dy: y + fy,
+          dw: drawW,
+          dh: drawH,
+          nearest: Boolean(this.atlas.noAntialiasing),
+        };
+      },
+
       // Exact PsychEngine world-space rendering!
       // worldX, worldY = character's actual world position (stageAnchor + char.position, or overridden via setProperty)
       drawWorld(ctx, worldX, worldY, flipForPlayer = false, tintHex = null, tintFn = null) {

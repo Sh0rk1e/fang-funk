@@ -86,7 +86,7 @@
         continue;
       }
       const two = clean.slice(i, i + 2);
-      if (['==', '!=', '<=', '>=', '&&', '||', '+=', '-=', '*=', '/=', '%=', '->', '++', '--'].includes(two)) {
+      if (['==', '!=', '<=', '>=', '&&', '||', '+=', '-=', '*=', '/=', '%=', '->', '=>', '?.', '++', '--'].includes(two)) {
         tokens.push({ t: 'op', v: two });
         i += 2;
         continue;
@@ -223,6 +223,30 @@
         }
         return '{ ' + convertBlock(buf) + ' }';
       }
+      // For `if/else/for/while` statements, read header + single body block so following top-level functions are NOT swallowed!
+      if (k.t === 'id' && ['if', 'while', 'for', 'switch'].includes(k.v)) {
+        const kw = eat().v;
+        let head = '';
+        if (peek()?.v === '(') {
+          eat();
+          const hToks = [];
+          let dp = 1;
+          while (i < toks.length && dp > 0) {
+            const tk = eat();
+            if (tk.t === 'op' && tk.v === '(') dp++;
+            else if (tk.t === 'op' && tk.v === ')') dp--;
+            if (dp > 0) hToks.push(tk);
+          }
+          head = '(' + formatTokens(hToks) + ') ';
+        }
+        const body = readBlockOrStmt();
+        let res = `${kw} ${head}${body}`;
+        if (kw === 'if' && peek()?.t === 'id' && peek().v === 'else') {
+          eat();
+          res += ' else ' + readBlockOrStmt();
+        }
+        return res;
+      }
       const s = readUntilSemi();
       match('op', ';');
       return s + ';';
@@ -238,6 +262,29 @@
       let j = 0;
       while (j < blockToks.length) {
         const tk = blockToks[j];
+        // Haxe key=>value loop: `for (i => v in arr)` -> `for (const [i, v] of __entries(arr))`
+        if (tk.t === 'id' && tk.v === 'for' && blockToks[j + 1]?.v === '(' && blockToks[j + 2]?.t === 'id' && blockToks[j + 3]?.v === '=>' && blockToks[j + 4]?.t === 'id' && blockToks[j + 5]?.t === 'id' && blockToks[j + 5].v === 'in') {
+          const keyVar = blockToks[j + 2].v;
+          const valVar = blockToks[j + 4].v;
+          j += 6;
+          const exprToks = [];
+          let dp = 0;
+          while (j < blockToks.length) {
+            const ek = blockToks[j];
+            if (ek.t === 'op' && ek.v === '(') dp++;
+            else if (ek.t === 'op' && ek.v === ')') { if (dp === 0) { j++; break; } dp--; }
+            exprToks.push(ek);
+            j++;
+          }
+          res.push(`for (const [${keyVar}, ${valVar}] of __entries(${formatTokens(exprToks)}))`);
+          continue;
+        }
+        // Optional-chaining LHS assignment (`event.sprite?.cameras = ...`) -> safe property access
+        if (tk.t === 'op' && tk.v === '?.' && blockToks[j + 1]?.t === 'id' && blockToks[j + 2]?.v === '=') {
+          res.push('.');
+          j++;
+          continue;
+        }
         if (tk.t === 'id' && tk.v === 'for' && blockToks[j + 1]?.v === '(' && blockToks[j + 2]?.t === 'id' && blockToks[j + 3]?.t === 'id' && blockToks[j + 3].v === 'in') {
           const iterVar = blockToks[j + 2].v;
           j += 4;
@@ -356,6 +403,11 @@
       if (typeof v[Symbol.iterator] === 'function') return v;
       return [];
     };
+    const entries = (v) => {
+      if (!v) return [];
+      const arr = Array.isArray(v) ? v : Array.isArray(v.members) ? v.members : [];
+      return arr.map((item, idx) => [idx, item]);
+    };
 
     const scopeKeys = Object.keys(api);
     const scopeVals = scopeKeys.map((k) => api[k]);
@@ -363,10 +415,10 @@
     let compileError = null;
     try {
       const wrapped = new Function(
-        '__env', '__hooks', '__iter', ...scopeKeys,
+        '__env', '__hooks', '__iter', '__entries', ...scopeKeys,
         `try {\n${js}\n} catch (__e) { console.warn('[HScript init]', __e && __e.message ? __e.message : __e); }`
       );
-      wrapped(env, hooks, iter, ...scopeVals);
+      wrapped(env, hooks, iter, entries, ...scopeVals);
     } catch (e) {
       compileError = e;
       console.warn('[HScript compile]', e?.message || e);

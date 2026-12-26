@@ -603,6 +603,29 @@
       }
 
       if (!pngFile || !xmlFile) {
+        // Automatic FlxAnimate (Adobe Animate) folder fallback:
+        // images/characters/<name>/Animation.json + spritemap1.json + spritemap1.png
+        if (window.FangFlxAnimate) {
+          const baseFolder = charDef?.image ? `images/${lowerPath(charDef.image)}` : `images/characters/${key}`;
+          const animJsonFile = vfs.findAnySuffix([`${baseFolder}/animation.json`, `${baseFolder}/Animation.json`, `images/characters/${key}/animation.json`]);
+          const mapJsonFile = vfs.findAnySuffix([`${baseFolder}/spritemap1.json`, `${baseFolder}/spritemap.json`, `images/characters/${key}/spritemap1.json`]);
+          const mapPngFile = vfs.findAnySuffix([`${baseFolder}/spritemap1.png`, `${baseFolder}/spritemap.png`, `images/characters/${key}/spritemap1.png`]);
+          if (animJsonFile && mapJsonFile && mapPngFile) {
+            try {
+              const [animJson, mapJson, mapImg] = await Promise.all([
+                vfs.readJson(animJsonFile),
+                vfs.readJson(mapJsonFile),
+                vfs.loadImage(mapPngFile),
+              ]);
+              const flxAtlas = window.FangFlxAnimate.parseFlxAnimateAtlas(animJson, mapJson, mapImg, charDef);
+              if (flxAtlas) {
+                const ctrl = window.FangFnf.createSpriteController(flxAtlas);
+                characterCache.set(key, ctrl);
+                return ctrl;
+              }
+            } catch (_) {}
+          }
+        }
         warnings.push(`Character sprite missing: ${charName}`);
         characterCache.set(key, null);
         return null;
@@ -973,61 +996,153 @@
               stageData.charCamOffsets = hxHints.charCamOffset;
 
               // Parse exact z-order of every <sprite>, <girlfriend/>, <dad/>, <boyfriend/> node
+              const numAttr = (el, attr) => {
+                const raw = el.getAttribute(attr);
+                if (raw === null || raw === '') return NaN;
+                return Number(raw);
+              };
               const folder = stgEl.getAttribute('folder') || '';
               const layers = [];
               let orderIdx = 1;
               stageData.charOrders = { gf: 6, dad: 9, bf: 10 };
+              stageData.charScales = { gf: null, dad: null, bf: null };
+              stageData.charCamOffsets ||= { bf: [0, 0], dad: [0, 0], gf: [0, 0] };
 
               for (const node of Array.from(stgEl.children)) {
                 const tag = node.tagName.toLowerCase();
                 if (tag === 'girlfriend' || tag === 'gf') {
-                  const gx = Number(node.getAttribute('x'));
-                  const gy = Number(node.getAttribute('y'));
+                  const gx = numAttr(node, 'x');
+                  const gy = numAttr(node, 'y');
+                  const gs = numAttr(node, 'scale');
+                  const gcx = numAttr(node, 'camxoffset');
+                  const gcy = numAttr(node, 'camyoffset');
                   if (Number.isFinite(gx)) stageData.girlfriend[0] = gx;
                   if (Number.isFinite(gy)) stageData.girlfriend[1] = gy;
+                  if (Number.isFinite(gs) && gs > 0) stageData.charScales.gf = gs;
+                  if (Number.isFinite(gcx)) stageData.charCamOffsets.gf[0] += gcx;
+                  if (Number.isFinite(gcy)) stageData.charCamOffsets.gf[1] += gcy;
                   stageData.charOrders.gf = orderIdx++;
                 } else if (tag === 'dad' || tag === 'opponent') {
-                  const dx = Number(node.getAttribute('x'));
-                  const dy = Number(node.getAttribute('y'));
+                  const dx = numAttr(node, 'x');
+                  const dy = numAttr(node, 'y');
+                  const ds = numAttr(node, 'scale');
+                  const dcx = numAttr(node, 'camxoffset');
+                  const dcy = numAttr(node, 'camyoffset');
                   if (Number.isFinite(dx)) stageData.opponent[0] = dx;
                   if (Number.isFinite(dy)) stageData.opponent[1] = dy;
+                  if (Number.isFinite(ds) && ds > 0) stageData.charScales.dad = ds;
+                  if (Number.isFinite(dcx)) stageData.charCamOffsets.dad[0] += dcx;
+                  if (Number.isFinite(dcy)) stageData.charCamOffsets.dad[1] += dcy;
                   stageData.charOrders.dad = orderIdx++;
                 } else if (tag === 'boyfriend' || tag === 'bf') {
-                  const bx = Number(node.getAttribute('x'));
-                  const by = Number(node.getAttribute('y'));
+                  const bx = numAttr(node, 'x');
+                  const by = numAttr(node, 'y');
+                  const bs = numAttr(node, 'scale');
+                  const bcx = numAttr(node, 'camxoffset');
+                  const bcy = numAttr(node, 'camyoffset');
                   if (Number.isFinite(bx)) stageData.boyfriend[0] = bx;
                   if (Number.isFinite(by)) stageData.boyfriend[1] = by;
+                  if (Number.isFinite(bs) && bs > 0) stageData.charScales.bf = bs;
+                  if (Number.isFinite(bcx)) stageData.charCamOffsets.bf[0] += bcx;
+                  if (Number.isFinite(bcy)) stageData.charCamOffsets.bf[1] += bcy;
                   stageData.charOrders.bf = orderIdx++;
                 } else if (tag === 'sprite' || tag === 'sparrow') {
                   const sprName = node.getAttribute('name') || `spr_${orderIdx}`;
                   const sprFile = node.getAttribute('sprite') || sprName;
-                  const img = await vfs.loadImage(`${folder}${sprFile}`);
+                  // Auto-detect companion Sparrow XML atlas so animated stage sprites NEVER dump raw sheets
+                  const animAsset = await vfs.loadAnimatedSprite(`${folder}${sprFile}`);
+                  const img = animAsset ? animAsset.img : await vfs.loadImage(`${folder}${sprFile}`);
                   if (!img) { orderIdx++; continue; }
-                  const scroll = node.getAttribute('scroll');
-                  const sx = Number(node.getAttribute('scrollx') ?? scroll ?? 1);
-                  const sy = Number(node.getAttribute('scrolly') ?? scroll ?? 1);
-                  const sc = node.getAttribute('scale');
-                  const scX = Number(node.getAttribute('scalex') ?? sc ?? 1);
-                  const scY = Number(node.getAttribute('scaley') ?? sc ?? 1);
-                  const alphaAttr = node.getAttribute('alpha');
+
+                  let animated = false;
+                  let anims = null;
+                  let curAnim = null;
+                  if (animAsset && animAsset.xmlText) {
+                    const axDoc = new DOMParser().parseFromString(animAsset.xmlText, 'application/xml');
+                    const subTex = Array.from(axDoc.querySelectorAll('SubTexture')).map((st) => ({
+                      name: st.getAttribute('name') || '',
+                      x: Number(st.getAttribute('x')) || 0,
+                      y: Number(st.getAttribute('y')) || 0,
+                      w: Number(st.getAttribute('width')) || 0,
+                      h: Number(st.getAttribute('height')) || 0,
+                      frameX: Number(st.getAttribute('frameX')) || 0,
+                      frameY: Number(st.getAttribute('frameY')) || 0,
+                      rotated: st.getAttribute('rotated') === 'true',
+                    }));
+                    if (subTex.length > 0) {
+                      animated = true;
+                      anims = {};
+                      const animNodes = Array.from(node.querySelectorAll('anim'));
+                      if (animNodes.length > 0) {
+                        for (const an of animNodes) {
+                          const aName = an.getAttribute('name') || 'idle';
+                          const aPrefix = (an.getAttribute('anim') || '').toLowerCase();
+                          const matched = aPrefix
+                            ? subTex.filter((f) => f.name.toLowerCase().startsWith(aPrefix))
+                            : subTex;
+                          const frames = matched.length ? matched : [subTex[0]];
+                          anims[aName] = {
+                            frames,
+                            fps: Number(an.getAttribute('fps')) || 24,
+                            loop: an.getAttribute('loop') !== 'false',
+                          };
+                          if (!curAnim) curAnim = aName;
+                        }
+                      } else {
+                        // Group automatically by prefix (strip trailing digits) or play full sheet
+                        const firstPrefix = subTex[0].name.replace(/\d+$/, '');
+                        const matched = firstPrefix ? subTex.filter((f) => f.name.startsWith(firstPrefix)) : subTex;
+                        anims.default = {
+                          frames: matched.length ? matched : subTex,
+                          fps: 24,
+                          loop: true,
+                        };
+                        curAnim = 'default';
+                      }
+                    }
+                  }
+
+                  const scroll = numAttr(node, 'scroll');
+                  const sxRaw = numAttr(node, 'scrollx');
+                  const syRaw = numAttr(node, 'scrolly');
+                  const sx = Number.isFinite(sxRaw) ? sxRaw : (Number.isFinite(scroll) ? scroll : 1);
+                  const sy = Number.isFinite(syRaw) ? syRaw : (Number.isFinite(scroll) ? scroll : 1);
+                  const sc = numAttr(node, 'scale');
+                  const scXRaw = numAttr(node, 'scalex');
+                  const scYRaw = numAttr(node, 'scaley');
+                  const scX = Number.isFinite(scXRaw) ? scXRaw : (Number.isFinite(sc) ? sc : 1);
+                  const scY = Number.isFinite(scYRaw) ? scYRaw : (Number.isFinite(sc) ? sc : 1);
+                  const alphaAttr = numAttr(node, 'alpha');
+                  const zfAttr = numAttr(node, 'zoomfactor');
+                  const skXAttr = numAttr(node, 'skewx');
+                  const skYAttr = numAttr(node, 'skewy');
                   const hint = hxHints.sprites[sprName] || {};
                   layers.push({
                     tag: sprName,
                     img,
-                    x: Number(node.getAttribute('x')) || 0,
-                    y: Number(node.getAttribute('y')) || 0,
-                    scrollX: Number.isFinite(sx) ? sx : 1,
-                    scrollY: Number.isFinite(sy) ? sy : 1,
-                    scaleX: Number.isFinite(scX) ? scX : 1,
-                    scaleY: Number.isFinite(scY) ? scY : 1,
-                    alpha: hint.alpha !== undefined ? hint.alpha : (alphaAttr !== null ? Number(alphaAttr) : 1),
+                    x: numAttr(node, 'x') || 0,
+                    y: numAttr(node, 'y') || 0,
+                    scrollX: sx,
+                    scrollY: sy,
+                    scaleX: scX,
+                    scaleY: scY,
+                    skewX: Number.isFinite(skXAttr) ? skXAttr : 0,
+                    skewY: Number.isFinite(skYAttr) ? skYAttr : 0,
+                    zoomFactor: Number.isFinite(zfAttr) ? zfAttr : 1.0,
+                    alpha: hint.alpha !== undefined ? hint.alpha : (Number.isFinite(alphaAttr) ? alphaAttr : 1),
                     blendMode: hint.blendMode || 'source-over',
-                    camera: hint.camera || (sx === 0 && sy === 0 ? 'hud' : 'game'),
+                    // IMPORTANT: in Codename Engine, scroll="0" is still on camGame (fixed sky/bg)!
+                    // Only sprites explicitly assigned `.camera = camHUD` in .hx belong on the HUD camera.
+                    camera: hint.camera || 'game',
                     order: orderIdx++,
-                    animated: false,
+                    animated,
+                    anims,
+                    curAnim,
+                    frameIdx: 0,
+                    frameTimer: 0,
                     visible: true,
                     color: null,
-                    centerOrigin: true,
+                    centerOrigin: false,
                   });
                 }
               }
@@ -1050,13 +1165,29 @@
             const code = await vfs.readText(stageHxFile);
             if (code) hxScripts.push({ name: stageHxPath, code });
           }
-          for (const [k, f] of vfs.byLower.entries()) {
+          for (const [k, f] of vfs.byExactPath.entries()) {
             if (!k.endsWith('.hx')) continue;
             if (k.includes('debug_tools') || k.includes('cutscene-end')) continue;
-            if (k.includes(`songs/${parsed.stage.toLowerCase()}/`) || k.includes(`songs/${cnSongId}/`) || /\/songs\/[^/]+\.hx$/.test(k)) {
+            if (k.includes(`songs/${parsed.stage.toLowerCase()}/`) || k.includes(`songs/${folderName.toLowerCase()}/`) || /\/songs\/[^/]+\.hx$/.test(k)) {
               if (k.includes('stage_cammovement') || k.includes('stage_camzooming')) continue; // handled natively
               const code = await vfs.readText(f);
               if (code) hxScripts.push({ name: k, code });
+            }
+          }
+
+          // Collect mod-bundled GLSL .frag shaders and MP4/WebM cutscenes
+          const fragShaders = {};
+          let introVideo = null;
+          let endVideo = null;
+          const songKeyLow = folderName.toLowerCase();
+          for (const [k, f] of vfs.byExactPath.entries()) {
+            if (k.endsWith('.frag')) {
+              const sName = k.split('/').pop().replace(/\.frag$/i, '');
+              const src = await vfs.readText(f);
+              if (src) fragShaders[sName] = src;
+            } else if ((k.endsWith('.mp4') || k.endsWith('.webm')) && k.includes(songKeyLow)) {
+              if (k.includes('end') || k.includes('outro')) endVideo = f;
+              else if (!introVideo) introVideo = f;
             }
           }
 
@@ -1066,6 +1197,9 @@
           cnSongObj.stageData = stageData;
           cnSongObj.stageImage = stageData.image;
           cnSongObj.hxScripts = hxScripts;
+          cnSongObj.fragShaders = fragShaders;
+          cnSongObj.introVideo = introVideo;
+          cnSongObj.endVideo = endVideo;
           cnSongObj.defaultArrowAtlas = await vfs.loadNoteAtlas('NOTE_assets');
           cnSongObj.preloadedSprites = [playerSprite, oppSprite, showGf ? gfSprite : null].filter(Boolean);
           cnSongObj.getCachedCharacter = (name) => characterCache.get(String(name || '').toLowerCase()) || null;

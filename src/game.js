@@ -235,7 +235,16 @@
       this.noteYOffsets = [0, 0, 0, 0, 0, 0, 0, 0];
       this.luaRuntimes = [];
       this.hxRuntimes = [];
-      this.fx = { saturation: 1, contrast: 1, bloom: 0, bars: 0 };
+      this.fx = { saturation: 1, contrast: 1, bloom: 0, bars: 0, warp: 0, radial: 0, heatwave: 0 };
+      if (!this.webglWorld && window.FangWebGL && this.canvas) {
+        this.webglWorld = new window.FangWebGL.WebGLSpriteRenderer(this.canvas);
+      }
+      if (this.webglWorld && this.webglWorld.ready) {
+        this.webglWorld.clearCustomShaders();
+      }
+      if (!this.webglFx && window.FangWebGLFX && this.canvas && !(this.webglWorld && this.webglWorld.ready)) {
+        this.webglFx = new window.FangWebGLFX.WebGLPostFX(this.canvas);
+      }
       this.modchart = [
         { drunk: 0, drunkZ: 0, wave: 0, boost: 0, brake: 0, reverse: 0 },
         { drunk: 0, drunkZ: 0, wave: 0, boost: 0, brake: 0, reverse: 0 },
@@ -264,14 +273,7 @@
       this._lastCamFollowKey = null;
       this.noteAtlases = new Map();
       if (this.song.stageData) {
-        // Live Codename post-processing filter (Saturation & Contrast)
-      const sat = this.fx?.saturation ?? 1;
-      const con = this.fx?.contrast ?? 1;
-      if (Math.abs(sat - 1) > 0.02 || Math.abs(con - 1) > 0.02) {
-        ctx.filter = `saturate(${Math.max(0, sat).toFixed(2)}) contrast(${Math.max(0.2, con).toFixed(2)})`;
-      }
-
-      const sd = this.song.stageData;
+        const sd = this.song.stageData;
         const pPos = this.song.playerSprite?.atlas?.position || [0, 0];
         const oPos = this.song.oppSprite?.atlas?.position || [0, 0];
         const gPos = this.song.gfSprite?.atlas?.position || [0, 0];
@@ -286,6 +288,18 @@
         if (Array.isArray(sd.codenameLayers)) {
           for (const layer of sd.codenameLayers) {
             this.luaSprites.set(layer.tag, { ...layer });
+          }
+        }
+        // Apply per-stage XML character scale overrides (e.g., <boyfriend scale="1.44"/> in Codename Engine)
+        if (sd.charScales) {
+          if (sd.charScales.bf && this.song.playerSprite) {
+            this.song.playerSprite.scale = (this.song.playerSprite.atlas?.scale || 1) * sd.charScales.bf;
+          }
+          if (sd.charScales.dad && this.song.oppSprite) {
+            this.song.oppSprite.scale = (this.song.oppSprite.atlas?.scale || 1) * sd.charScales.dad;
+          }
+          if (sd.charScales.gf && this.song.gfSprite) {
+            this.song.gfSprite.scale = (this.song.gfSprite.atlas?.scale || 1) * sd.charScales.gf;
           }
         }
         const bfMidX = this.charProps.boyfriend.x + ((this.song.playerSprite?.atlas?.refWidth || 360) * (this.song.playerSprite?.atlas?.scale || 1)) * 0.5;
@@ -905,14 +919,7 @@
 
       // True world-space camera lerp using ACTUAL character positions + midpoints + camera_position
       if (this.song.stageData) {
-        // Live Codename post-processing filter (Saturation & Contrast)
-      const sat = this.fx?.saturation ?? 1;
-      const con = this.fx?.contrast ?? 1;
-      if (Math.abs(sat - 1) > 0.02 || Math.abs(con - 1) > 0.02) {
-        ctx.filter = `saturate(${Math.max(0, sat).toFixed(2)}) contrast(${Math.max(0.2, con).toFixed(2)})`;
-      }
-
-      const sd = this.song.stageData;
+        const sd = this.song.stageData;
         const getCharMid = (sprite, cp, fallbackW, fallbackH) => {
           const s = sprite?.atlas?.scale || 1.0;
           const mw = (sprite?.atlas?.refWidth || fallbackW) * s * 0.5;
@@ -982,7 +989,9 @@
           wx = ox + 120 + sd.cameraOpponent[0] + oCam[0];
           wy = oy - 40 + sd.cameraOpponent[1] + oCam[1];
         }
-        const camLerp = Math.min(1, dt * 3.0 * (sd.cameraSpeed || 1.0));
+        const camLerp = sd.isCodenameStage
+          ? (1 - Math.pow(1 - 0.04, dt * 60))
+          : Math.min(1, dt * 3.0 * (sd.cameraSpeed || 1.0));
         this.camWorldX += (wx - this.camWorldX) * camLerp;
         this.camWorldY += (wy - this.camWorldY) * camLerp;
       }
@@ -1030,7 +1039,10 @@
           alpha: 1, x: 0, y: 0, angle: 0, visible: true,
           scale: { x: 1, y: 1, set(sx, sy) { this.x = sx; this.y = sy ?? sx; } },
           scrollFactor: { x: 1, y: 1, set(sx, sy) { this.x = sx; this.y = sy ?? sx; } },
-          origin: { x: 0, y: 0, set(ox, oy) { this.x = ox; this.y = oy ?? ox; } },
+          origin: {
+          x: 0, y: 0,
+          set(ox, oy) { this.x = Number(ox) || 0; this.y = Number(oy ?? ox) || 0; sp.originX = this.x; sp.originY = this.y; },
+        },
           skew: { x: 0, y: 0, set(sx, sy) { this.x = sx; this.y = sy ?? sx; } },
           cameraOffset: { x: 0, y: 0 },
           members: [],
@@ -1104,7 +1116,10 @@
           get y() { return sp.skewY || 0; },
           set y(v) { sp.skewY = Number(v) || 0; },
         },
-        origin: { x: 0, y: 0, set(ox, oy) { this.x = ox; this.y = oy ?? ox; } },
+        origin: {
+          x: 0, y: 0,
+          set(ox, oy) { this.x = Number(ox) || 0; this.y = Number(oy ?? ox) || 0; sp.originX = this.x; sp.originY = this.y; },
+        },
         scrollFactor: {
           get x() { return sp.scrollX ?? 1; },
           set x(v) { sp.scrollX = Number(v) ?? 1; },
@@ -1198,14 +1213,40 @@
           get stepCrochet() { return 60000 / (self.liveBpmOverride || self.song.bpm || 120) / 4; },
         },
         FlxTween, FlxEase, BlendMode, FlxMath,
-        FlxCamera: function () { return makeDummy(); },
+        FlxCamera: function () {
+          const cam = makeDummy();
+          if (self.webglWorld && self.webglWorld.ready) {
+            cam._glCam = self.webglWorld.createCamera(`cam_${self.webglWorld.cameras.size}`);
+          }
+          return cam;
+        },
         FunkinSprite: function () { return makeDummy(); },
         CustomShader: function (name) {
           if (name === 'bloom') return { get size() { return self.fx.bloom; }, set size(v) { self.fx.bloom = Math.max(0, Math.min(12, Number(v) || 0)); }, brightness: 1, directions: 8, quality: 4 };
+          if (name === 'warp') return { get distortion() { return self.fx.warp; }, set distortion(v) { self.fx.warp = Math.max(-3, Math.min(3, Number(v) || 0)); } };
+          if (name === 'radial') return { center: [0.5, 0.5], get blur() { return self.fx.radial; }, set blur(v) { self.fx.radial = Math.max(0, Math.min(0.2, Number(v) || 0)); } };
+          if (name === 'heatwave') return { get strength() { return self.fx.heatwave; }, set strength(v) { self.fx.heatwave = Math.max(0, Math.min(1.5, Number(v) || 0)); }, speed: 2, even: true, data: { time: { value: [] } } };
+          const rawFrag = self.song.fragShaders?.[name];
+          if (rawFrag && self.webglWorld && self.webglWorld.ready) {
+            const compiled = self.webglWorld.registerCustomShader(rawFrag, name);
+            if (compiled) {
+              return new Proxy({ enabled: true, data: { time: { value: [] } } }, {
+                get(t, p) { return p in compiled.values ? compiled.values[p] : t[p]; },
+                set(t, p, v) {
+                  if (p in compiled.values) compiled.values[p] = v;
+                  else t[p] = v;
+                  return true;
+                },
+              });
+            }
+          }
           return { tint: [], threshold: 0, gradientY: 0, gradientHeight: 0, strength: 0, speed: 0, even: true, distortion: 0, center: [0.5, 0.5], blur: 0, data: { time: { value: [] } } };
         },
         Type: { resolveClass: () => modchartManager, createInstance: () => modchartManager },
         Framerate: { debugMode: 0 },
+        snowShader: { BRIGHT: 1, snowMeltRect: [], STARTING_LAYERS: 1, LAYERS: 1, flipY: false, cameraPosition: [0, 0] },
+        snowShader2: { BRIGHT: 1, snowMeltRect: [], STARTING_LAYERS: 1, LAYERS: 1, flipY: false, cameraPosition: [0, 0] },
+        snowSpeed: 1,
         insert() {},
         importScript() {},
         executeEvent(ev) {
@@ -1912,14 +1953,7 @@
         if (charName) {
           const applySwap = (sprite) => {
             if (!sprite) return;
-            // Live Codename post-processing filter (Saturation & Contrast)
-      const sat = this.fx?.saturation ?? 1;
-      const con = this.fx?.contrast ?? 1;
-      if (Math.abs(sat - 1) > 0.02 || Math.abs(con - 1) > 0.02) {
-        ctx.filter = `saturate(${Math.max(0, sat).toFixed(2)}) contrast(${Math.max(0.2, con).toFixed(2)})`;
-      }
-
-      const sd = this.song.stageData;
+            const sd = this.song.stageData;
             const pos = sprite.atlas?.position || [0, 0];
             if (slot === 'bf' || slot === '0' || slot === 'player') {
               this.song.playerSprite = sprite;
@@ -2081,38 +2115,35 @@
         );
       }
 
-      // Live Codename post-processing filter (Saturation & Contrast)
-      const sat = this.fx?.saturation ?? 1;
-      const con = this.fx?.contrast ?? 1;
-      if (Math.abs(sat - 1) > 0.02 || Math.abs(con - 1) > 0.02) {
-        ctx.filter = `saturate(${Math.max(0, sat).toFixed(2)}) contrast(${Math.max(0.2, con).toFixed(2)})`;
-      }
-
       const sd = this.song.stageData;
       const useWorldMode = Boolean(sd && (sd.hasStageJson || this.song.playerSprite || this.song.oppSprite || this.song.gfSprite));
+      const useWebGLWorld = Boolean(useWorldMode && this.webglWorld && this.webglWorld.ready);
+
+      // Use real GPU WebGL post-processing when available; fall back to CSS filter if not
+      const useWebGL = Boolean(!useWebGLWorld && this.webglFx && this.webglFx.ready);
+      if (!useWebGL && !useWebGLWorld) {
+        const sat = this.fx?.saturation ?? 1;
+        const con = this.fx?.contrast ?? 1;
+        const desiredFilter = (Math.abs(sat - 1) > 0.02 || Math.abs(con - 1) > 0.02)
+          ? `saturate(${Math.max(0, sat).toFixed(2)}) contrast(${Math.max(0.2, con).toFixed(2)})`
+          : '';
+        if (this._lastCanvasFilter !== desiredFilter) {
+          this._lastCanvasFilter = desiredFilter;
+          if (this.canvas) this.canvas.style.filter = desiredFilter;
+        }
+      } else if (this._lastCanvasFilter) {
+        this._lastCanvasFilter = '';
+        if (this.canvas) this.canvas.style.filter = '';
+      }
 
       if (useWorldMode) {
         // Exact PsychEngine 1280x720 world camera space
         const baseScale = Math.max(w / 1280, h / 720);
         const activeZoom = this.luaCamZoom !== null ? this.luaCamZoom : (sd.defaultZoom || 0.9);
         const worldZoom = activeZoom * baseScale * (1 + this.beatPulse * 0.02 + this.camZoomBoost);
-        ctx.save();
-        ctx.translate(w * 0.5, h * 0.5);
-        if (Math.abs(this.luaCamAngle) > 0.01) {
-          ctx.rotate((this.luaCamAngle * Math.PI) / 180);
-        }
-        ctx.scale(worldZoom, worldZoom);
-        ctx.translate(-this.camWorldX, -this.camWorldY);
-
-        // Fallback stage image only if no Lua sprites are visible
-        const hasLuaBg = Array.from(this.luaSprites.values()).some((s) => s.visible && s.img);
-        if (this.song.stageImage && !hasLuaBg) {
-          const img = this.song.stageImage;
-          if (sd.isPixelStage) ctx.imageSmoothingEnabled = false;
-          ctx.drawImage(img, -600, -250, Math.max(2400, img.width), Math.max(1200, img.height));
-        }
 
         // Build unified z-ordered render queue (Lua sprites + GF + Dad + BF)
+        const hasLuaBg = Array.from(this.luaSprites.values()).some((s) => s.visible && s.img);
         const drawList = [];
         this.luaSprites.forEach((sp) => {
           if (!sp.visible || !sp.img || sp.alpha <= 0.01 || sp.camera === 'hud') return;
@@ -2129,64 +2160,190 @@
         }
         drawList.sort((a, b) => a.order - b.order);
 
-        for (const item of drawList) {
-          if (item.type === 'lua') {
-            const sp = item.sp;
-            ctx.save();
-            ctx.globalAlpha = sp.alpha;
-            ctx.globalCompositeOperation = sp.blendMode || 'source-over';
-            // Exact Flixel scrollFactor parallax
-            const px = sp.x + (this.camWorldX - 640) * (1 - (sp.scrollX ?? 1));
-            const py = sp.y + (this.camWorldY - 360) * (1 - (sp.scrollY ?? 1));
-            if (sp.animated && sp.anims && sp.curAnim && sp.anims[sp.curAnim]) {
-              const a = sp.anims[sp.curAnim];
-              const f = a.frames[Math.min(a.frames.length - 1, sp.frameIdx)];
-              const dw = f.w * sp.scaleX;
-              const dh = f.h * sp.scaleY;
-              const fx = -f.frameX * sp.scaleX;
-              const fy = -f.frameY * sp.scaleY;
-              if (f.rotated) {
-                ctx.translate(px + fx + dh * 0.5, py + fy + dw * 0.5);
-                ctx.rotate(-Math.PI / 2);
-                this._drawTintedImage(ctx, sp.img, f.x, f.y, f.w, f.h, -dw * 0.5, -dh * 0.5, dw, dh, sp.color);
-              } else {
-                this._drawTintedImage(ctx, sp.img, f.x, f.y, f.w, f.h, px + fx, py + fy, dw, dh, sp.color);
+        if (useWebGLWorld) {
+          // Clear 2D overlay canvas so the GPU WebGL world canvas shows cleanly underneath
+          ctx.clearRect(0, 0, w, h);
+          const glW = this.webglWorld;
+          const fx = this.fx || {};
+          const needsPostFX = (
+            (glW.customShaders && glW.customShaders.length > 0) ||
+            Math.abs((fx.saturation ?? 1) - 1) > 0.015 ||
+            Math.abs((fx.contrast ?? 1) - 1) > 0.015 ||
+            (fx.bloom || 0) > 0.05 ||
+            Math.abs(fx.warp || 0) > 0.01 ||
+            (fx.radial || 0) > 0.002 ||
+            Math.abs(fx.heatwave || 0) > 0.002
+          );
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          glW.beginFrame(w, h, dpr, needsPostFX);
+
+          const WGL = window.FangWebGL;
+          let camMat = [1, 0, 0, 1, 0, 0];
+          camMat = WGL.matTranslate(camMat, w * 0.5, h * 0.5);
+          if (Math.abs(this.luaCamAngle) > 0.01) {
+            camMat = WGL.matRotate(camMat, (this.luaCamAngle * Math.PI) / 180);
+          }
+          camMat = WGL.matScale(camMat, worldZoom, worldZoom);
+          camMat = WGL.matTranslate(camMat, -this.camWorldX, -this.camWorldY);
+
+          if (this.song.stageImage && !hasLuaBg) {
+            const img = this.song.stageImage;
+            glW.drawSubImageMatrix(
+              img, 0, 0, img.width, img.height,
+              -600, -250, Math.max(2400, img.width), Math.max(1200, img.height),
+              camMat, 1, null, 'source-over', false, Boolean(sd.isPixelStage)
+            );
+          }
+
+          for (const item of drawList) {
+            if (item.type === 'lua') {
+              const sp = item.sp;
+              let m = camMat;
+              const zf = sp.zoomFactor ?? 1.0;
+              if (Math.abs(zf - 1.0) > 0.001 && activeZoom > 0.05) {
+                const effZoom = Math.max(0.05, 1 + (activeZoom - 1) * zf);
+                const zRatio = effZoom / activeZoom;
+                m = WGL.matTranslate(m, this.camWorldX, this.camWorldY);
+                m = WGL.matScale(m, zRatio, zRatio);
+                m = WGL.matTranslate(m, -this.camWorldX, -this.camWorldY);
               }
-            } else if (!sp.animated) {
-              const dw = sp.img.width * sp.scaleX;
-              const dh = sp.img.height * sp.scaleY;
-              const dx = sp.centerOrigin ? px + (sp.img.width - dw) * 0.5 : px;
-              const dy = sp.centerOrigin ? py + (sp.img.height - dh) * 0.5 : py;
-              if (sp.skewX && Math.abs(sp.skewX) > 0.05) {
-                const cx = dx + dw * 0.5;
-                const cy = dy + dh * 0.5;
-                ctx.translate(cx, cy);
-                ctx.transform(1, 0, Math.max(-0.5, Math.min(0.5, Math.tan((sp.skewX * Math.PI) / 180))), 1, 0, 0);
-                this._drawTintedImage(ctx, sp.img, 0, 0, sp.img.width, sp.img.height, -dw * 0.5, -dh * 0.5, dw, dh, sp.color);
+              const px = sp.x + (this.camWorldX - 640) * (1 - (sp.scrollX ?? 1));
+              const py = sp.y + (this.camWorldY - 360) * (1 - (sp.scrollY ?? 1));
+              if (sp.animated && sp.anims && sp.curAnim && sp.anims[sp.curAnim]) {
+                const a = sp.anims[sp.curAnim];
+                const f = a.frames[Math.min(a.frames.length - 1, sp.frameIdx)];
+                const dw = f.w * sp.scaleX;
+                const dh = f.h * sp.scaleY;
+                const fxOff = -f.frameX * sp.scaleX;
+                const fyOff = -f.frameY * sp.scaleY;
+                if (f.rotated) {
+                  let rm = WGL.matTranslate(m, px + fxOff + dh * 0.5, py + fyOff + dw * 0.5);
+                  rm = WGL.matRotate(rm, -Math.PI / 2);
+                  glW.drawSubImageMatrix(sp.img, f.x, f.y, f.w, f.h, -dw * 0.5, -dh * 0.5, dw, dh, rm, sp.alpha, sp.color, sp.blendMode, false);
+                } else {
+                  glW.drawSubImageMatrix(sp.img, f.x, f.y, f.w, f.h, px + fxOff, py + fyOff, dw, dh, m, sp.alpha, sp.color, sp.blendMode, false);
+                }
+              } else if (!sp.animated) {
+                const dw = sp.img.width * sp.scaleX;
+                const dh = sp.img.height * sp.scaleY;
+                const dx = sp.centerOrigin ? px + (sp.img.width - dw) * 0.5 : px;
+                const dy = sp.centerOrigin ? py + (sp.img.height - dh) * 0.5 : py;
+                if (sp.skewX && Math.abs(sp.skewX) > 0.05) {
+                  const ox = sp.originX ?? (dw * 0.5);
+                  const oy = sp.originY ?? (dh * 0.5);
+                  let sm = WGL.matTranslate(m, dx + ox, dy + oy);
+                  sm = WGL.matSkewX(sm, sp.skewX);
+                  glW.drawSubImageMatrix(sp.img, 0, 0, sp.img.width, sp.img.height, -ox, -oy, dw, dh, sm, sp.alpha, sp.color, sp.blendMode, false);
+                } else {
+                  glW.drawSubImageMatrix(sp.img, 0, 0, sp.img.width, sp.img.height, dx, dy, dw, dh, m, sp.alpha, sp.color, sp.blendMode, false);
+                }
+              }
+            } else {
+              const isBf = item.type === 'bf';
+              const isGf = item.type === 'gf';
+              const sprite = isBf ? this.song.playerSprite : isGf ? this.song.gfSprite : this.song.oppSprite;
+              const cp = isBf ? this.charProps.boyfriend : isGf ? this.charProps.gf : this.charProps.dad;
+              const spec = sprite?.getWorldDrawSpec?.(cp.x, cp.y, isBf);
+              if (!spec) continue;
+              let cm = camMat;
+              if (spec.doFlip) {
+                cm = WGL.matTranslate(cm, spec.cx, 0);
+                cm = WGL.matScale(cm, -1, 1);
+                cm = WGL.matTranslate(cm, -spec.cx, 0);
+              }
+              if (spec.f.rotated) {
+                let rm = WGL.matTranslate(cm, spec.dx + spec.dh * 0.5, spec.dy + spec.dw * 0.5);
+                rm = WGL.matRotate(rm, -Math.PI / 2);
+                glW.drawSubImageMatrix(spec.img, spec.f.x, spec.f.y, spec.f.w, spec.f.h, -spec.dw * 0.5, -spec.dh * 0.5, spec.dw, spec.dh, rm, cp.alpha, cp.color, 'source-over', false, spec.nearest);
               } else {
-                this._drawTintedImage(ctx, sp.img, 0, 0, sp.img.width, sp.img.height, dx, dy, dw, dh, sp.color);
+                glW.drawSubImageMatrix(spec.img, spec.f.x, spec.f.y, spec.f.w, spec.f.h, spec.dx, spec.dy, spec.dw, spec.dh, cm, cp.alpha, cp.color, 'source-over', false, spec.nearest);
               }
             }
-            ctx.restore();
-          } else if (item.type === 'gf') {
-            ctx.save();
-            ctx.globalAlpha = this.charProps.gf.alpha;
-            this.song.gfSprite.drawWorld(ctx, this.charProps.gf.x, this.charProps.gf.y, false, this.charProps.gf.color, this._drawTintedImage.bind(this));
-            ctx.restore();
-          } else if (item.type === 'dad') {
-            ctx.save();
-            ctx.globalAlpha = this.charProps.dad.alpha;
-            this.song.oppSprite.drawWorld(ctx, this.charProps.dad.x, this.charProps.dad.y, false, this.charProps.dad.color, this._drawTintedImage.bind(this));
-            ctx.restore();
-          } else if (item.type === 'bf') {
-            ctx.save();
-            ctx.globalAlpha = this.charProps.boyfriend.alpha;
-            this.song.playerSprite.drawWorld(ctx, this.charProps.boyfriend.x, this.charProps.boyfriend.y, true, this.charProps.boyfriend.color, this._drawTintedImage.bind(this));
-            ctx.restore();
           }
+          if (needsPostFX) glW.endFrame(fx, timeSec);
+        } else {
+          if (this.webglWorld) this.webglWorld.hide();
+          ctx.save();
+          ctx.translate(w * 0.5, h * 0.5);
+          if (Math.abs(this.luaCamAngle) > 0.01) {
+            ctx.rotate((this.luaCamAngle * Math.PI) / 180);
+          }
+          ctx.scale(worldZoom, worldZoom);
+          ctx.translate(-this.camWorldX, -this.camWorldY);
+
+          if (this.song.stageImage && !hasLuaBg) {
+            const img = this.song.stageImage;
+            if (sd.isPixelStage) ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(img, -600, -250, Math.max(2400, img.width), Math.max(1200, img.height));
+          }
+
+          for (const item of drawList) {
+            if (item.type === 'lua') {
+              const sp = item.sp;
+              ctx.save();
+              ctx.globalAlpha = sp.alpha;
+              ctx.globalCompositeOperation = sp.blendMode || 'source-over';
+              const zf = sp.zoomFactor ?? 1.0;
+              if (Math.abs(zf - 1.0) > 0.001 && activeZoom > 0.05) {
+                const effZoom = Math.max(0.05, 1 + (activeZoom - 1) * zf);
+                const zRatio = effZoom / activeZoom;
+                ctx.translate(this.camWorldX, this.camWorldY);
+                ctx.scale(zRatio, zRatio);
+                ctx.translate(-this.camWorldX, -this.camWorldY);
+              }
+              const px = sp.x + (this.camWorldX - 640) * (1 - (sp.scrollX ?? 1));
+              const py = sp.y + (this.camWorldY - 360) * (1 - (sp.scrollY ?? 1));
+              if (sp.animated && sp.anims && sp.curAnim && sp.anims[sp.curAnim]) {
+                const a = sp.anims[sp.curAnim];
+                const f = a.frames[Math.min(a.frames.length - 1, sp.frameIdx)];
+                const dw = f.w * sp.scaleX;
+                const dh = f.h * sp.scaleY;
+                const fx = -f.frameX * sp.scaleX;
+                const fy = -f.frameY * sp.scaleY;
+                if (f.rotated) {
+                  ctx.translate(px + fx + dh * 0.5, py + fy + dw * 0.5);
+                  ctx.rotate(-Math.PI / 2);
+                  this._drawTintedImage(ctx, sp.img, f.x, f.y, f.w, f.h, -dw * 0.5, -dh * 0.5, dw, dh, sp.color);
+                } else {
+                  this._drawTintedImage(ctx, sp.img, f.x, f.y, f.w, f.h, px + fx, py + fy, dw, dh, sp.color);
+                }
+              } else if (!sp.animated) {
+                const dw = sp.img.width * sp.scaleX;
+                const dh = sp.img.height * sp.scaleY;
+                const dx = sp.centerOrigin ? px + (sp.img.width - dw) * 0.5 : px;
+                const dy = sp.centerOrigin ? py + (sp.img.height - dh) * 0.5 : py;
+                if (sp.skewX && Math.abs(sp.skewX) > 0.05) {
+                  const ox = sp.originX ?? (dw * 0.5);
+                  const oy = sp.originY ?? (dh * 0.5);
+                  ctx.translate(dx + ox, dy + oy);
+                  ctx.transform(1, 0, Math.max(-0.5, Math.min(0.5, Math.tan((sp.skewX * Math.PI) / 180))), 1, 0, 0);
+                  this._drawTintedImage(ctx, sp.img, 0, 0, sp.img.width, sp.img.height, -ox, -oy, dw, dh, sp.color);
+                } else {
+                  this._drawTintedImage(ctx, sp.img, 0, 0, sp.img.width, sp.img.height, dx, dy, dw, dh, sp.color);
+                }
+              }
+              ctx.restore();
+            } else if (item.type === 'gf') {
+              ctx.save();
+              ctx.globalAlpha = this.charProps.gf.alpha;
+              this.song.gfSprite.drawWorld(ctx, this.charProps.gf.x, this.charProps.gf.y, false, this.charProps.gf.color, this._drawTintedImage.bind(this));
+              ctx.restore();
+            } else if (item.type === 'dad') {
+              ctx.save();
+              ctx.globalAlpha = this.charProps.dad.alpha;
+              this.song.oppSprite.drawWorld(ctx, this.charProps.dad.x, this.charProps.dad.y, false, this.charProps.dad.color, this._drawTintedImage.bind(this));
+              ctx.restore();
+            } else if (item.type === 'bf') {
+              ctx.save();
+              ctx.globalAlpha = this.charProps.boyfriend.alpha;
+              this.song.playerSprite.drawWorld(ctx, this.charProps.boyfriend.x, this.charProps.boyfriend.y, true, this.charProps.boyfriend.color, this._drawTintedImage.bind(this));
+              ctx.restore();
+            }
+          }
+          ctx.restore();
         }
-        ctx.restore();
       } else {
+        if (this.webglWorld) this.webglWorld.hide();
         const zoom = 1 + this.beatPulse * (this.feverActive ? 0.032 : 0.018) + this.camZoomBoost;
         ctx.save();
         ctx.translate(w * 0.5 - this.cameraFocus * 22, h * 0.5);
@@ -2366,11 +2523,8 @@
         ctx.restore();
       }
 
-      // Reset CSS filter before HUD/overlays
-      if (ctx.filter && ctx.filter !== 'none') ctx.filter = 'none';
-
-      // Soft bloom glow overlay (Bloom Effect / bloomsito shader approximation)
-      if (this.fx && this.fx.bloom > 0.25) {
+      // Soft bloom glow overlay (2D fallback only when neither WebGL path is active)
+      if (!useWebGL && !useWebGLWorld && this.fx && this.fx.bloom > 0.25) {
         ctx.save();
         ctx.globalCompositeOperation = 'screen';
         ctx.globalAlpha = Math.min(0.32, this.fx.bloom * 0.04);
@@ -2412,10 +2566,19 @@
       }
 
       ctx.restore();
+
+      // Run real GPU WebGL GLSL shader pass (bloom, warp, radial blur, heatwave, saturation, contrast)
+      if (useWebGL) {
+        this.webglFx.render(this.fx, timeSec);
+      }
     }
 
     _warmGpuImage(img) {
-      if (!img || !this.tintCtx) return;
+      if (!img) return;
+      if (this.webglWorld && this.webglWorld.ready) {
+        this.webglWorld.warmImage(img);
+      }
+      if (!this.tintCtx) return;
       try {
         if (this.tintCanvas.width < 16) this.tintCanvas.width = 16;
         if (this.tintCanvas.height < 16) this.tintCanvas.height = 16;
