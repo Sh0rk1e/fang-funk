@@ -672,6 +672,16 @@
       }
     });
 
+    const charXmlMap = new Map();
+    vfs.match(/(^|\/)data\/characters\/[^/]+\.xml$/i).forEach((e) => {
+      const k = stripExt(e.name).toLowerCase();
+      // Prefer mod's own character XML over assets/ base character XML
+      if (!charXmlMap.has(k) || !e.path.includes('/assets/')) {
+        charXmlMap.set(k, e.file);
+        charXmlMap.set(slug(k), e.file);
+      }
+    });
+
     const stageJsonMap = new Map();
     sharedMatches(/(^|\/)stages\/[^/]+\.json$/i).forEach((e) => {
       stageJsonMap.set(stripExt(e.name), e.file);

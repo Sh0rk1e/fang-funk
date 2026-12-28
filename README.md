@@ -23,24 +23,5 @@ A browser-based rhythm battle game inspired by **Friday Night Funkin' / PsychEng
 - **Pause**: `ESC` or `P`
 - **Tablet / Mobile**: Multi-touch arrow pads appear automatically (also toggleable in **Settings → Touch Controls**).
 
-## Run Locally
-```bash
-python -m http.server 8080
-```
-Then open `http://127.0.0.1:8080`.
-
-## Publish to GitHub Pages
-1. Create a new GitHub repository and push this folder to the `main` branch:
-   ```bash
-   git init
-   git add .
-   git commit -m "Initial commit: FANG & FUNK"
-   git branch -M main
-   git remote add origin https://github.com/<your-username>/<your-repo>.git
-   git push -u origin main
-   ```
-2. On GitHub, go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
-3. The included [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) automatically publishes the site to `https://<your-username>.github.io/<your-repo>/`.
-
 ## License
 MIT — see [LICENSE](LICENSE).
