@@ -16,11 +16,13 @@
   const AUDIO_EXT_RE = /\.(ogg|mp3|wav|m4a|flac)$/i;
   const IMAGE_EXT_RE = /\.(png|jpg|jpeg|webp)$/i;
   const IGNORED_DATA_JSON_RE = /^(dialogue|events|script|credits?|weeks?|preload|freeplay).*\.json$/i;
+  const BASE_ASSETS_ENABLED = document.documentElement.dataset.baseAssets === 'true';
 
   let baseManifestPromise;
   let cnBaseManifestPromise;
   const baseFileCache = new Map();
   function getBaseManifest() {
+    if (!BASE_ASSETS_ENABLED) return Promise.resolve(null);
     if (!baseManifestPromise) {
       baseManifestPromise = fetch('assets/psych-base/manifest.json')
         .then(r => r.ok ? r.json() : null).catch(() => null);
@@ -28,6 +30,7 @@
     return baseManifestPromise;
   }
   async function getBaseFile(key, engine = 'psych') {
+    if (!BASE_ASSETS_ENABLED) return null;
     const psych = async () => ({ manifest: await getBaseManifest(), root: 'assets/psych-base/' });
     const codename = async () => {
       if (!cnBaseManifestPromise) {

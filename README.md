@@ -23,5 +23,7 @@ A browser-based rhythm battle game inspired by **Friday Night Funkin' / PsychEng
 - **Pause**: `ESC` or `P`
 - **Tablet / Mobile**: Multi-touch arrow pads appear automatically (also toggleable in **Settings → Touch Controls**).
 
+The optional PsychEngine/Codename base asset bundles are not included. Base-asset fallback is disabled by default; mods should include the characters and stage assets they use. To enable fallback when you have licensed copies in `assets/psych-base/` and `assets/codename-base/`, add `data-base-assets="true"` to the root `<html>` element.
+
 ## License
 MIT — see [LICENSE](LICENSE).
