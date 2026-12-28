@@ -119,3 +119,21 @@ test('public variables and functions are shared between scripts and remain mutab
   assert.equal(a.state().counter, 3);
   assert.equal(typeof shared.double, 'function');
 });
+
+test('engine camera globals can be synchronized across event and song scripts', () => {
+  const owner = FangHScript.createRuntime(`
+    static var strumLineDadZoom:Float = 0;
+    function create() { strumLineDadZoom = 0.72; }
+    function update() { return strumLineDadZoom; }
+  `, { strumLineDadZoom: 0 });
+  const event = FangHScript.createRuntime(`
+    function onEvent() { strumLineDadZoom += 0.1; }
+  `, { strumLineDadZoom: 0 }, ['strumLineDadZoom']);
+
+  owner.call('create');
+  event.sync(owner.state());
+  event.call('onEvent');
+  owner.sync(event.state());
+  assert.ok(Math.abs(owner.call('update') - 0.82) < 1e-9);
+  assert.equal(event.lastError, null);
+});

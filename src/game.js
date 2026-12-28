@@ -1639,7 +1639,9 @@
         for (const key of rt.publicKeys) {
           if (Object.prototype.hasOwnProperty.call(state, key) && state[key] !== live[key]) this._cnPublic[key] = state[key];
         }
-        for (const key of ['camHUD2', 'whitebg', 'introLength', 'doIconBop']) {
+        for (const key of ['camHUD2', 'whitebg', 'introLength', 'doIconBop',
+          'defaultCamZoom', 'defaultHudZoom', 'camZoomingInterval', 'camZoomingStrength',
+          'strumLineDadZoom', 'strumLineBfZoom', 'strumLineGfZoom', 'forceInstantCamZoom']) {
           if (state[key] != null && state[key] !== live[key]) this._cnShared[key] = state[key];
         }
         if (typeof state.health === 'number' && state.health !== live.health) this.health = Math.max(0, Math.min(1, state.health));
@@ -1648,7 +1650,12 @@
 
     _initCodenameHScript() {
       this.hxRuntimes = [];
-      this._cnShared = { camHUD2: null, whitebg: null, startedCountdown: true, introLength: 0, doIconBop: true };
+      this._cnShared = {
+        camHUD2: null, whitebg: null, startedCountdown: true, introLength: 0, doIconBop: true,
+        defaultCamZoom: this.song.stageData?.defaultZoom ?? 1, defaultHudZoom: 1,
+        camZoomingInterval: 4, camZoomingStrength: 1,
+        strumLineDadZoom: 0, strumLineBfZoom: 0, strumLineGfZoom: 0, forceInstantCamZoom: false,
+      };
       this._cnPublic = {};
       this._cnPublicNames = [];
       this._cnStrumLines = null;
@@ -1738,6 +1745,12 @@
               : (self.song.opponentCharacterName || self.song.opponentId || 'dad');
         },
         get isPlayer() { return key === 'boyfriend'; },
+        get iconColor() {
+          const sprite = key === 'boyfriend' ? self.song.playerSprite : key === 'gf' ? self.song.gfSprite : self.song.oppSprite;
+          const color = String(sprite?.healthBarColor || '');
+          const match = color.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
+          return match ? (Number(match[1]) << 16) | (Number(match[2]) << 8) | Number(match[3]) : 0xffffff;
+        },
         get flipX() {
           const sprite = key === 'boyfriend' ? self.song.playerSprite : key === 'gf' ? self.song.gfSprite : self.song.oppSprite;
           return Boolean(sprite?.flipX);
@@ -2506,6 +2519,7 @@
       for (const name of ['ACCEPT', 'BACK', 'PAUSE']) {
         Object.defineProperty(controls, name, { enumerable: true, get: () => Boolean(self._cnPauseControls?.[name]) });
       }
+      controls.RESET = false;
 
       const api = {
         camGame, camHUD, camUI: camHUD, camOther: camHUD, camFollow, camera: camGame,
@@ -2542,6 +2556,7 @@
           },
         },
         PlayState: { instance: null, chartingMode: false, difficulty: self.difficulty || 'normal', variation: '',
+          opponentMode: false,
           isStoryMode: false, getSongChanges() { return {}; } },
         ModState: function ModState(name, data) { this.name = name; this.data = data; },
         CreditsMain: function CreditsMain() {},
@@ -2634,10 +2649,17 @@
         },
         downscroll: Boolean(self.settings.downscroll), introLength: 0, doIconBop: true,
         startedCountdown: true, camHUD2: null, whitebg: null,
-        defaultHudZoom: 1, camZoomingInterval: 4, strumLineDadZoom: 1,
+        defaultHudZoom: this._cnShared.defaultHudZoom,
+        camZoomingInterval: this._cnShared.camZoomingInterval,
+        camZoomingStrength: this._cnShared.camZoomingStrength,
+        strumLineDadZoom: this._cnShared.strumLineDadZoom,
+        strumLineBfZoom: this._cnShared.strumLineBfZoom,
+        strumLineGfZoom: this._cnShared.strumLineGfZoom,
+        forceInstantCamZoom: this._cnShared.forceInstantCamZoom,
         Flags: {
           IS_PIXEL_STAGE: Boolean(self.song.stageData?.isPixelStage),
           IS_STORY_MODE: false,
+          ICON_OFFSET: 26,
         },
         Reflect: {
           getProperty: (obj, key) => obj?.[key],
@@ -2660,7 +2682,7 @@
           return { x, y, set(a = 0, b = a) { this.x = a; this.y = b; },
             put(a = 0, b = 0) { this.x = a; this.y = b; } };
         },
-        defaultCamZoom: self.song.stageData?.defaultZoom || 1,
+        defaultCamZoom: this._cnShared.defaultCamZoom,
         HudCamera: function () { return { ...camHUD, _hudCamera: true, addShader() {}, removeShader() {} }; },
         Bord: { NONE: 'none', SHADOW: 'shadow', OUTLINE: 'outline', OUTLINE_FAST: 'outline_fast' },
         FlxTextBorderStyle: { NONE: 'none', SHADOW: 'shadow', OUTLINE: 'outline', OUTLINE_FAST: 'outline_fast' },
@@ -2862,9 +2884,11 @@
             return { onComplete(callback) { pending.then(value => { if (typeof callback === 'function') callback(value); }); return this; } };
           },
         },
-        healthframe: makeDummy(), healthfill: makeDummy(), iconP1: makeDummy(), iconP2: makeDummy(),
+        healthframe: makeDummy(), healthfill: makeDummy(),
+        iconP1: Object.assign(makeDummy(), { width: 150, height: 150, defaultScale: 1, health: 1, iconColor: 0xffffff }),
+        iconP2: Object.assign(makeDummy(), { width: 150, height: 150, defaultScale: 1, health: 0, iconColor: 0xffffff }),
         scoreTxt: makeDummy(), missesTxt: makeDummy(), accuracyTxt: makeDummy(),
-        healthBar: Object.assign(makeDummy(), { percent: 50 }),
+        healthBar: Object.assign(makeDummy(), { x: 340, y: 650, width: 600, height: 22, percent: 50 }),
         healthBarBG: makeDummy(), songScore: 0, accuracy: 1, misses: 0, combo: 0, maxHealth: 1,
         Math, String, Number, Array, Object,
       };
@@ -2936,6 +2960,9 @@
           };
         });
         const lineSide = side || (i === 0 ? 'opp' : 'player');
+        if (!chars.length) {
+          chars.push(lineSide === 'player' ? api.boyfriend : lineSide === 'gf' ? api.gf : api.dad);
+        }
         const hitListeners = new Set();
         const onHit = {
           add(fn) { if (typeof fn === 'function') hitListeners.add(fn); return fn; },
@@ -3062,7 +3089,9 @@
           for (const key of rt.publicKeys) {
             if (Object.prototype.hasOwnProperty.call(state, key) && state[key] !== shared[key]) this._cnPublic[key] = state[key];
           }
-          for (const key of ['camHUD2', 'whitebg', 'introLength', 'doIconBop']) {
+          for (const key of ['camHUD2', 'whitebg', 'introLength', 'doIconBop',
+            'defaultCamZoom', 'defaultHudZoom', 'camZoomingInterval', 'camZoomingStrength',
+            'strumLineDadZoom', 'strumLineBfZoom', 'strumLineGfZoom', 'forceInstantCamZoom']) {
             const value = state[key];
             if (value != null) this._cnShared[key] = value;
           }
@@ -4155,7 +4184,9 @@
       } else if (useWorldMode) {
         // Exact PsychEngine 1280x720 world camera space
         const baseScale = Math.max(w / 1280, h / 720);
-        const activeZoom = this.luaCamZoom !== null ? this.luaCamZoom : (sd.defaultZoom || 0.9);
+        const sharedZoom = this._cnShared?.defaultCamZoom;
+        const activeZoom = this.luaCamZoom !== null ? this.luaCamZoom
+          : (Number.isFinite(sharedZoom) ? sharedZoom : (sd.defaultZoom || 0.9));
         const worldZoom = activeZoom * baseScale * (1 + this.beatPulse * 0.02 + this.camZoomBoost);
 
         // Build unified z-ordered render queue (Lua sprites + GF + Dad + BF)

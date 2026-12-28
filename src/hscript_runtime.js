@@ -907,7 +907,9 @@
     const scopeVals = scopeKeys.map((k) => api[k]);
     const syncKeys = scopeKeys.filter(k => ['health', 'songScore', 'accuracy', 'misses', 'combo', 'maxHealth', 'curCameraTarget',
       'accuracyPressedNotes', 'validScore', 'hits', 'endingSong', 'canPause',
-      'curStep', 'curBeat', 'curSection', 'curBpm', 'curSelected', 'camHUD2', 'whitebg', 'startedCountdown', 'introLength', 'doIconBop'].includes(k) || externalNames.includes(k));
+      'curStep', 'curBeat', 'curSection', 'curBpm', 'curSelected', 'camHUD2', 'whitebg', 'startedCountdown', 'introLength', 'doIconBop',
+      'defaultCamZoom', 'defaultHudZoom', 'camZoomingInterval', 'camZoomingStrength',
+      'strumLineDadZoom', 'strumLineBfZoom', 'strumLineGfZoom', 'forceInstantCamZoom'].includes(k) || externalNames.includes(k));
     const exportCode = [...ownNames].filter(k => /^[A-Za-z_$][\w$]*$/.test(k))
       .map(k => `Object.defineProperty(__exports, ${JSON.stringify(k)}, { enumerable: true, get: () => ${k} });`).join('\n');
     const syncCode = ' __hooks.__sync = function(v) {' +

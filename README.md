@@ -12,6 +12,7 @@ A browser-based rhythm battle game inspired by **Friday Night Funkin' / PsychEng
   - `stages/*.json`, 2-frame health bar icons, and `healthbar_colors`
   - Sandboxed Lua 5.1-compatible scripts and a browser HScript compatibility runtime for Codename mods
   - Codename XML stages and characters, FlxAnimate sprite atlases, and script-driven cutscenes
+  - Browser compatibility is best-effort; native `.dll` plugins, compiled engine code, custom game states, and unsupported engine APIs cannot run in the browser.
 - **Tablet & Touch Friendly** — multi-touch chord & slide lane pads, tappable Fever meter, safe-area insets, `touch-action: none`, and standalone PWA manifest.
 - **Chart Editor** — edit sections, place Normal / Golden Fever / Hazard Mine notes, undo (`Ctrl+Z`), test-play instantly, and export PsychEngine `.json`.
 - **Modifiers & Polish** — live song speed (`0.5×`–`2.0×`), Mirror, Random, No Fail, 1-Miss, Metronome, note skins, custom keybinds, Early/Late ms indicator, and 8 unlockable trophies.
