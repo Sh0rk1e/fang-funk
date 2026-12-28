@@ -21,17 +21,19 @@
 
     loadScript(code, scriptName = 'script.lua') {
       if (!code || typeof code !== 'string') return;
+      this.closed = false;
       try {
         const lines = this._preprocess(code);
         const ast = this._parseBlock(lines, 0, true).stmts;
         this._execBlock(ast, this.env);
       } catch (err) {
+        if (err?.__isClose) return;
         console.warn(`[Lua] Error parsing ${scriptName}:`, err.message);
       }
     }
 
     call(funcName, ...args) {
-      if (!this.funcs.has(funcName)) return undefined;
+      if (this.closed || !this.funcs.has(funcName)) return undefined;
       const fn = this.funcs.get(funcName);
       const localEnv = Object.create(this.env);
       fn.params.forEach((p, i) => {
@@ -40,6 +42,7 @@
       try {
         this._execBlock(fn.body, localEnv);
       } catch (err) {
+        if (err?.__isClose) return undefined;
         if (err && err.__isReturn) return err.value;
         console.warn(`[Lua] Error in ${funcName}:`, err.message);
       }
@@ -250,6 +253,7 @@
     // ---- Execution ----
     _execBlock(stmts, env) {
       for (const s of stmts) {
+        if (this.closed) return;
         if (s.type === 'funcDef') {
           this.funcs.set(s.name, { params: s.params, body: s.body });
         } else if (s.type === 'assign') {
@@ -326,12 +330,14 @@
       // 1. or
       let idx = this._findTopLevelKeyword(s, 'or');
       if (idx >= 0) {
-        return this._isTruthy(this._evalExpr(s.slice(0, idx), env)) || this._isTruthy(this._evalExpr(s.slice(idx + 2), env));
+        const left = this._evalExpr(s.slice(0, idx), env);
+        return this._isTruthy(left) ? left : this._evalExpr(s.slice(idx + 2), env);
       }
       // 2. and
       idx = this._findTopLevelKeyword(s, 'and');
       if (idx >= 0) {
-        return this._isTruthy(this._evalExpr(s.slice(0, idx), env)) && this._isTruthy(this._evalExpr(s.slice(idx + 3), env));
+        const left = this._evalExpr(s.slice(0, idx), env);
+        return this._isTruthy(left) ? this._evalExpr(s.slice(idx + 3), env) : left;
       }
       // 3. comparisons
       const ops = ['==', '~=', '<=', '>=', '<', '>'];
@@ -523,7 +529,16 @@
 
     _callBuiltinOrUser(name, args) {
       if (this.funcs.has(name)) return this.call(name, ...args);
+      if (name === 'close') {
+        this.closed = true;
+        throw { __isClose: true };
+      }
       if (name === 'tostring') return String(args[0] ?? '');
+      if (name === 'getColorFromHex') {
+        const hex = String(args[0] || '').replace(/^#|^0x/i, '');
+        if (!/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex)) return 0xffffffff;
+        return (parseInt(hex.length === 6 ? 'ff' + hex : hex, 16) >>> 0);
+      }
       if (name === 'tonumber') return Number(args[0]) || 0;
       if (name === 'print') return undefined;
       if (name.startsWith('math.')) {

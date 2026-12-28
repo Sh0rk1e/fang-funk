@@ -1,0 +1,121 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+global.window = global;
+require('../src/hscript_runtime.js');
+require('../src/shader_loader.js');
+
+test('translates sprite subclasses and object keys without qualifying keys', () => {
+  const source = `
+    class Swimmer extends flixel.FlxSprite {
+      public var up:Bool = false;
+      public function new(value:Bool) {
+        super();
+        up = value;
+        setPosition(up ? 10 : 20, 30);
+      }
+      public function move() {
+        return {x: x + 1, y: y};
+      }
+    }
+    function check() {
+      var s = new Swimmer(true);
+      return s.move();
+    }
+  `;
+  class Sprite {
+    setPosition(x, y) { this.x = x; this.y = y; }
+  }
+  const js = FangHScript.transpileToJs(source);
+  new vm.Script('function example() {' + js + '}');
+  const runtime = FangHScript.createRuntime(source, { flixel: { FlxSprite: Sprite } });
+  assert.equal(runtime.ok, true);
+  const result = runtime.call('check');
+  assert.equal(result.x, 11);
+  assert.equal(result.y, 30);
+});
+
+test('moves OpenFL varying initializers into main and deduplicates time', () => {
+  const shader = FangShaderLoader.translateOpenFLFrag(`
+    #pragma header
+    vec2 uv = openfl_TextureCoordv.xy;
+    vec2 coord = openfl_TextureCoordv * openfl_TextureSize;
+    uniform float iTime;
+    void main() {
+      vec2 local = openfl_TextureCoordv.xy;
+      gl_FragColor = vec4(uv + coord + local, 0.0, 1.0);
+    }
+  `);
+  assert.equal((shader.match(/uniform float iTime;/g) || []).length, 1);
+  assert.match(shader, /vec2 uv;/);
+  assert.match(shader, /void main\(\) \{\s*uv = openfl_TextureCoordv.xy;/);
+  assert.match(shader, /vec2 local = openfl_TextureCoordv.xy;/);
+});
+
+test('refreshes live game values for script hooks', () => {
+  const runtime = FangHScript.createRuntime('function tick() { health += 0.1; return songScore; }',
+    { health: 0.5, songScore: 0 });
+  runtime.sync({ health: 0.4, songScore: 120 });
+  assert.equal(runtime.call('tick'), 120);
+  assert.equal(runtime.state().health, 0.5);
+});
+
+test('CoolUtil is available in repeated postUpdate hooks', () => {
+  const runtime = FangHScript.createRuntime(`
+    function postUpdate() { return CoolUtil.quantize(98.7654, 100); }
+  `);
+  assert.equal(runtime.call('postUpdate'), 98.77);
+  assert.equal(runtime.call('postUpdate'), 98.77);
+  assert.equal(runtime.lastError, null);
+});
+
+test('CoolUtil supports bounds, colors and XML attributes', () => {
+  const runtime = FangHScript.createRuntime(`
+    function check() {
+      return [CoolUtil.bound(12, 0, 10), CoolUtil.lerpColor(0xff000000, 0xffffffff, 0.5),
+        CoolUtil.getAtt({value: 'yes'}, 'value')];
+    }
+  `);
+  assert.deepEqual(runtime.call('check'), [10, 0xff808080, 'yes']);
+});
+
+test('stage layer names cannot break compilation of other scripts', () => {
+  const runtime = FangHScript.createRuntime('function tick() { return validLayer.x; }', {
+    'layer with spaces': {}, '2nd-layer': {}, 'default': {}, validLayer: { x: 42 },
+  });
+  assert.equal(runtime.ok, true);
+  assert.equal(runtime.call('tick'), 42);
+});
+
+test('removing particles from a sprite group invokes the group removal method', () => {
+  const group = {
+    members: [{ y: -600 }, { y: 20 }],
+    remove(item) { this.members.splice(this.members.indexOf(item), 1); return item; },
+  };
+  const runtime = FangHScript.createRuntime(`
+    function update() {
+      for (item in group.members) if (item.y < 0) group.remove(item, true);
+    }
+  `, { group });
+  runtime.call('update');
+  assert.equal(runtime.lastError, null);
+  assert.deepEqual(group.members, [{ y: 20 }]);
+});
+
+test('public variables and functions are shared between scripts and remain mutable', () => {
+  const owner = 'public var counter = 1; public function double(n) { return n * 2; } function tick() { counter += 1; }';
+  const reader = 'function tick() { counter = double(counter); }';
+  const names = FangHScript.publicNames(owner);
+  assert.deepEqual(names, ['counter', 'double']);
+  const a = FangHScript.createRuntime(owner, {}, names);
+  const b = FangHScript.createRuntime(reader, {}, names);
+  const shared = { ...a.exports };
+  b.sync(shared);
+  b.call('tick');
+  assert.equal(b.state().counter, 2);
+  shared.counter = b.state().counter;
+  a.sync(shared);
+  a.call('tick');
+  assert.equal(a.state().counter, 3);
+  assert.equal(typeof shared.double, 'function');
+});

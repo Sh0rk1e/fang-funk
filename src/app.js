@@ -21,6 +21,8 @@
     botplay: false,
     hitSound: false,
     showTiming: true,
+    lowQuality: false,
+    flashingLights: true,
     noteSkin: 'neon',
     scrollSpeed: 1.8,
     offsetMs: 0,
@@ -143,6 +145,21 @@
     onResults: showResultsScreen,
     onFever: () => unlockTrophy('fever_pop'),
     onCharacterChange: (song) => applyHealthBarFromSong(song),
+    onCodenamePauseOption: (option) => {
+      const choice = String(option || '').toLowerCase();
+      if (choice === 'resume') {
+        game.resume();
+        showScreen(null);
+      } else if (choice === 'restart') {
+        launchSong(selectedSong, selectedDiff);
+      } else if (choice === 'exit to menu') {
+        battleSetQueue = [];
+        game.stopToMenu();
+        setHudVisible(false);
+        renderTrackSelect();
+        showScreen('select');
+      }
+    },
   });
   game.applySettings(settings);
   game.applyModifiers(modifiers);
@@ -418,6 +435,9 @@
       }
     }
 
+    if (song.introVideo && window.FangCutscenes) {
+      await window.FangCutscenes.playFile(song.introVideo);
+    }
     showScreen(null);
     setHudVisible(true);
     configureHudBadges(song, diff);
@@ -425,7 +445,10 @@
     game.startSong(song, diff, chartOverride, Boolean(song.isCustom && hasAudio));
   }
 
-  function showResultsScreen(res) {
+  async function showResultsScreen(res) {
+    if (res.cleared && res.song.endVideo && window.FangCutscenes) {
+      await window.FangCutscenes.playFile(res.song.endVideo);
+    }
     setHudVisible(false);
     const isNew = res.cleared && !settings.botplay && saveHighScore(res.song.id, res.difficulty, res.score, res.rank);
 
@@ -444,7 +467,39 @@
 
     document.getElementById('resTrackName').textContent = res.song.title;
     document.getElementById('resDiff').textContent = res.difficulty.toUpperCase();
-    document.getElementById('resRankBig').textContent = res.rank;
+    const rankEl = document.getElementById('resRankBig');
+    const customRes = res.song.modCustomAssets?.results || null;
+    const oldRankImg = document.getElementById('resRankCustomImg');
+    if (oldRankImg) oldRankImg.remove();
+    const rankMap = {
+      'S+': ['perfect-gold', 'perfect'],
+      'S': ['perfect', 'excellent'],
+      'A': ['excellent', 'good'],
+      'B': ['good', 'meh'],
+      'C': ['meh', 'bad'],
+      'D': ['bad', 'shit'],
+      'F': ['shit', 'bad'],
+    };
+    let rankSpriteUrl = null;
+    if (customRes) {
+      const candidates = rankMap[res.rank] || ['good'];
+      for (const c of candidates) {
+        if (customRes[c]) { rankSpriteUrl = customRes[c]; break; }
+      }
+    }
+    if (rankSpriteUrl) {
+      const img = document.createElement('img');
+      img.id = 'resRankCustomImg';
+      img.src = rankSpriteUrl;
+      img.alt = res.rank;
+      img.style.cssText = 'max-height:110px;max-width:220px;object-fit:contain;display:block;margin:0 auto 6px;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.6));';
+      rankEl.parentElement.insertBefore(img, rankEl);
+      rankEl.textContent = res.rank;
+      rankEl.style.fontSize = '22px';
+    } else {
+      rankEl.textContent = res.rank;
+      rankEl.style.fontSize = '';
+    }
     document.getElementById('resScore').textContent = res.score.toLocaleString();
     document.getElementById('resAcc').textContent = `${res.accuracy.toFixed(1)}%`;
     document.getElementById('resMaxCombo').textContent = String(res.maxCombo);
@@ -865,6 +920,7 @@
         pack.dispose();
         loadedMods = loadedMods.filter((m) => m.id !== pack.id);
         songs = songs.filter((s) => s.modPackId !== pack.id);
+        applyModTheme(loadedMods[0] || null);
         if (!songs.includes(selectedSong)) selectedSong = songs[0];
         updateModBanner();
         renderModManager();
@@ -913,8 +969,8 @@
       }
 
       for (const pack of packs) {
-        // Replace existing mod with same name if re-loaded
-        const existing = loadedMods.find((m) => m.modName === pack.modName);
+        // Replace ONLY the exact same mod folder (by modKey), never colliding generic names
+        const existing = loadedMods.find((m) => m.modKey && pack.modKey && m.modKey === pack.modKey);
         if (existing) {
           existing.dispose();
           loadedMods = loadedMods.filter((m) => m.id !== existing.id);
@@ -927,6 +983,7 @@
 
       selectedSong = packs[0].songs[0];
       unlockTrophy('dj_import');
+      applyModTheme(packs[0]);
       updateModBanner();
       renderModManager();
       renderTrackSelect();
@@ -936,6 +993,30 @@
     } catch (err) {
       if (statusEl) statusEl.textContent = `Error: ${err.message}`;
       showToast(`Mod load error: ${err.message}`);
+    }
+  }
+
+  function applyModTheme(pack) {
+    const titleScreen = document.getElementById('screenTitle');
+    if (!titleScreen) return;
+    const oldLogo = document.getElementById('modTitleLogo');
+    if (oldLogo) oldLogo.remove();
+    const assets = pack?.customAssets || null;
+    if (assets?.menuBgUrl) {
+      titleScreen.style.backgroundImage = `linear-gradient(rgba(10,7,28,0.58), rgba(10,7,28,0.72)), url("${assets.menuBgUrl}")`;
+      titleScreen.style.backgroundSize = 'cover';
+      titleScreen.style.backgroundPosition = 'center';
+    } else {
+      titleScreen.style.backgroundImage = '';
+    }
+    if (assets?.logoUrl) {
+      const logo = document.createElement('img');
+      logo.id = 'modTitleLogo';
+      logo.src = assets.logoUrl;
+      logo.alt = pack.modName || 'Mod Logo';
+      logo.style.cssText = 'max-height:92px;max-width:340px;object-fit:contain;margin:0 auto 10px;display:block;filter:drop-shadow(0 6px 18px rgba(0,0,0,0.65));';
+      const inner = titleScreen.querySelector('.title-inner') || titleScreen.firstElementChild || titleScreen;
+      inner.insertBefore(logo, inner.firstChild);
     }
   }
 
@@ -976,7 +1057,7 @@
 
     const looksLikeModFolder = files.some((f) => {
       const p = (f.webkitRelativePath || f._relPath || '').replace(/\\/g, '/').toLowerCase();
-      return p.includes('/data/') || p.includes('/songs/') || p.includes('/characters/') || p.endsWith('/pack.json');
+      return p.includes('/data/') || p.includes('/songs/') || p.includes('/characters/') || p.includes('/stages/') || p.endsWith('/pack.json');
     });
 
     if (looksLikeModFolder) {
@@ -1083,6 +1164,8 @@
     document.getElementById('optShowTiming').checked = settings.showTiming;
     document.getElementById('optBotplay').checked = settings.botplay;
     document.getElementById('optHitSound').checked = settings.hitSound;
+    document.getElementById('optLowQuality').checked = Boolean(settings.lowQuality);
+    document.getElementById('optFlashingLights').checked = settings.flashingLights !== false;
     document.getElementById('optNoteSkin').value = settings.noteSkin;
     document.getElementById('optScrollSpeed').value = settings.scrollSpeed;
     document.getElementById('optOffset').value = settings.offsetMs;
@@ -1101,6 +1184,8 @@
     settings.showTiming = document.getElementById('optShowTiming').checked;
     settings.botplay = document.getElementById('optBotplay').checked;
     settings.hitSound = document.getElementById('optHitSound').checked;
+    settings.lowQuality = document.getElementById('optLowQuality').checked;
+    settings.flashingLights = document.getElementById('optFlashingLights').checked;
     settings.noteSkin = document.getElementById('optNoteSkin').value;
     settings.scrollSpeed = parseFloat(document.getElementById('optScrollSpeed').value);
     settings.offsetMs = parseInt(document.getElementById('optOffset').value, 10);
@@ -1201,12 +1286,12 @@
     showToast('Settings & keybinds reset');
   });
 
-  ['optTouchControls', 'optDownscroll', 'optGhostTap', 'optShowTiming', 'optBotplay', 'optHitSound', 'optNoteSkin', 'optScrollSpeed', 'optOffset', 'optVolume'].forEach((id) => {
+  ['optTouchControls', 'optDownscroll', 'optGhostTap', 'optShowTiming', 'optBotplay', 'optHitSound', 'optLowQuality', 'optFlashingLights', 'optNoteSkin', 'optScrollSpeed', 'optOffset', 'optVolume'].forEach((id) => {
     document.getElementById(id).addEventListener('input', readSettingsInputs);
   });
 
   const togglePause = () => {
-    if (game.mode === 'playing') { game.pause(); showScreen('pause'); }
+    if (game.mode === 'playing') { game.pause(); showScreen(game.hasCustomPause ? null : 'pause'); }
     else if (game.mode === 'paused') { game.resume(); showScreen(null); }
   };
   document.getElementById('btnPause').addEventListener('click', togglePause);
@@ -1311,6 +1396,11 @@
     if (e.code === 'Space' && game.mode === 'playing') {
       e.preventDefault();
       game.activateFever();
+      return;
+    }
+
+    if (game.mode === 'paused' && game.hasCustomPause && game.handlePauseControl(e.code)) {
+      e.preventDefault();
       return;
     }
 

@@ -5,12 +5,13 @@ A browser-based rhythm battle game inspired by **Friday Night Funkin' / PsychEng
 ## Features
 - **4 Original Tracks** across Easy / Normal / Hard (`NEON FANG`, `BASS GRAVEYARD`, `OVERDRIVE CROWN`, and the 172 BPM boss battle `MIDNIGHT FANG`).
 - **Own Song Import Studio** — drag & drop any MP3/WAV/OGG/M4A for automatic BPM detection, onset-peak charting, waveform preview, and IndexedDB library saving.
-- **Full FNF / PsychEngine Mod Support** — load single mod folders or an entire `mods/` directory via **📁 MODS**:
+- **PsychEngine and Codename Engine Mod Support** — load single mod folders or an entire `mods/` directory via **📁 MODS**:
   - `pack.json`, `pack.png`, and `weeks/*.json` song order & colors
   - Dual-stem audio (`Inst` + `Voices`, plus split `Voices-Player` / `Voices-Opponent`)
   - Sparrow `.xml` + `.png` character & GF sprites with exact `position`, `camera_position`, `scale`, `flip_x`, `offsets`, `fps`, `indices`, and rotated frames
   - `stages/*.json`, 2-frame health bar icons, and `healthbar_colors`
-  - Sandboxed Lua 5.1-compatible script runner (`stages/*.lua`, `custom_events/*.lua`, `custom_notetypes/*.lua`, `data/<song>/*.lua`)
+  - Sandboxed Lua 5.1-compatible scripts and a browser HScript compatibility runtime for Codename mods
+  - Codename XML stages and characters, FlxAnimate sprite atlases, and script-driven cutscenes
 - **Tablet & Touch Friendly** — multi-touch chord & slide lane pads, tappable Fever meter, safe-area insets, `touch-action: none`, and standalone PWA manifest.
 - **Chart Editor** — edit sections, place Normal / Golden Fever / Hazard Mine notes, undo (`Ctrl+Z`), test-play instantly, and export PsychEngine `.json`.
 - **Modifiers & Polish** — live song speed (`0.5×`–`2.0×`), Mirror, Random, No Fail, 1-Miss, Metronome, note skins, custom keybinds, Early/Late ms indicator, and 8 unlockable trophies.

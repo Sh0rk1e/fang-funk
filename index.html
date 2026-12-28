@@ -486,6 +486,14 @@
             <span><strong>Hit Sounds</strong><small>Crisp click on every note press</small></span>
             <input id="optHitSound" type="checkbox" />
           </label>
+          <label class="setting-row toggle">
+            <span><strong>Low Quality</strong><small>Reduce animated mod effects to improve performance</small></span>
+            <input id="optLowQuality" type="checkbox" />
+          </label>
+          <label class="setting-row toggle">
+            <span><strong>Flashing Lights</strong><small>Allow bright flashes used by some mods</small></span>
+            <input id="optFlashingLights" type="checkbox" checked />
+          </label>
 
           <label class="setting-row slider">
             <span><strong>Note Skin</strong><small>Visual color palette for arrows</small></span>
@@ -599,14 +607,20 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="src/analyzer.js"></script>
-  <script src="src/lua_runtime.js"></script>
-  <script src="src/fnf.js"></script>
-  <script src="src/modloader.js"></script>
+  <script src="src/lua_runtime.js?v=20261228z"></script>
+  <script src="src/hscript_runtime.js?v=20261228z"></script>
+  <script src="src/shader_loader.js?v=20261228z"></script>
+  <script src="src/webgl_renderer.js?v=20261228z"></script>
+  <script src="src/webgl_fx.js?v=20261228z"></script>
+  <script src="src/cutscene_player.js?v=20261228z"></script>
+  <script src="src/flx_animate.js?v=20261228z"></script>
+  <script src="src/fnf.js?v=20261228z"></script>
+  <script src="src/modloader.js?v=20261228z"></script>
   <script src="src/audio.js"></script>
   <script src="src/songs.js"></script>
   <script src="src/characters.js"></script>
-  <script src="src/game.js"></script>
+  <script src="src/game.js?v=20261228z"></script>
   <script src="src/editor.js"></script>
-  <script src="src/app.js"></script>
+  <script src="src/app.js?v=20261228z"></script>
 </body>
 </html>
