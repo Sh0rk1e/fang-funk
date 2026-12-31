@@ -180,6 +180,10 @@
       this.pressedKeys = new Set();
       this.justPressedKeys = new Set();
       this.justReleasedKeys = new Set();
+      this.debugOverlayVisible = false;
+      this.debugFps = 0;
+      this.debugLastFrameMs = 0;
+      this.modDebugUnknownApis = new Set();
       this.noteAngleOffsets = [0, 0, 0, 0, 0, 0, 0, 0];
       this.noteAlphaOverrides = [1, 1, 1, 1, 1, 1, 1, 1];
       this.noteYOffsets = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -353,6 +357,10 @@
       this.pressedKeys = new Set();
       this.justPressedKeys = new Set();
       this.justReleasedKeys = new Set();
+      this.debugOverlayVisible = false;
+      this.debugFps = 0;
+      this.debugLastFrameMs = 0;
+      this.modDebugUnknownApis = new Set();
       this.noteAngleOffsets = [0, 0, 0, 0, 0, 0, 0, 0];
       this.noteAlphaOverrides = [1, 1, 1, 1, 1, 1, 1, 1];
       this.noteYOffsets = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -3502,7 +3510,10 @@
             }
           } else if (fn === 'playSound') {
             const [name, vol = 1, tag = ''] = args;
-            assets.playSound(String(name), vol == null ? 1 : Number(vol), tag ? String(tag) : '');
+            const sTag = tag ? String(tag) : '';
+            assets.playSound(String(name), vol == null ? 1 : Number(vol), sTag, sTag ? (finishedTag) => {
+              self._luaCallAll('onSoundFinished', finishedTag);
+            } : null);
           } else if (fn === 'pauseSound') {
             window.FangAudio.pauseTaggedSfx?.(String(args[0] || ''));
           } else if (fn === 'resumeSound') {
@@ -3515,6 +3526,10 @@
           } else if (fn === 'soundFadeOut') {
             const [tag, dur = 0.5, toVal = 0] = args;
             window.FangAudio.fadeTaggedSfx?.(String(tag || ''), Number(dur), null, Number(toVal));
+          } else if (fn === 'soundFadeCancel') {
+            window.FangAudio.cancelTaggedSfxFade?.(String(args[0] || ''));
+          } else if (fn === 'luaSoundExists') {
+            return Boolean(window.FangAudio.hasTaggedSfx?.(String(args[0] || '')));
           } else if (fn === 'getSoundVolume') {
             return window.FangAudio.getTaggedSfxVolume?.(String(args[0] || '')) ?? 0;
           } else if (fn === 'getSoundTime') {
@@ -3537,6 +3552,8 @@
             const key = String(property || '').toLowerCase();
             if (key === 'charactername') self.gameOverSettings.characterName = value == null ? null : String(value);
             else if (key === 'deathsoundname') self.gameOverSettings.deathSoundName = value == null ? null : String(value);
+          } else if (fn) {
+            self.modDebugUnknownApis.add(String(fn));
           }
         },
       };
@@ -3745,6 +3762,14 @@
         const p = Math.min(1, tw.t / tw.dur);
         let e = p;
         const es = String(tw.ease || '').toLowerCase();
+        const bounceOut = (x) => {
+          const n1 = 7.5625, d1 = 2.75;
+          if (x < 1 / d1) return n1 * x * x;
+          if (x < 2 / d1) { x -= 1.5 / d1; return n1 * x * x + 0.75; }
+          if (x < 2.5 / d1) { x -= 2.25 / d1; return n1 * x * x + 0.9375; }
+          x -= 2.625 / d1; return n1 * x * x + 0.984375;
+        };
+        const c1 = 1.70158, c2 = c1 * 1.525, c3 = c1 + 1;
         if (es === 'quadin') e = p * p;
         else if (es === 'quadout') e = 1 - (1 - p) * (1 - p);
         else if (es === 'quadinout') e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
@@ -3757,16 +3782,24 @@
         else if (es === 'sinein') e = 1 - Math.cos((p * Math.PI) / 2);
         else if (es === 'sineout') e = Math.sin((p * Math.PI) / 2);
         else if (es === 'sineinout') e = -(Math.cos(Math.PI * p) - 1) / 2;
-        else if (es === 'bounceout') {
-          const n1 = 7.5625, d1 = 2.75;
-          let x = p;
-          if (x < 1 / d1) e = n1 * x * x;
-          else if (x < 2 / d1) { x -= 1.5 / d1; e = n1 * x * x + 0.75; }
-          else if (x < 2.5 / d1) { x -= 2.25 / d1; e = n1 * x * x + 0.9375; }
-          else { x -= 2.625 / d1; e = n1 * x * x + 0.984375; }
-        } else if (es === 'elasticout') {
-          e = p === 0 ? 0 : p === 1 ? 1 : Math.pow(2, -10 * p) * Math.sin((p * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
-        }
+        else if (es === 'expoin') e = p === 0 ? 0 : Math.pow(2, 10 * p - 10);
+        else if (es === 'expoout') e = p === 1 ? 1 : 1 - Math.pow(2, -10 * p);
+        else if (es === 'expoinout') e = p === 0 ? 0 : p === 1 ? 1 : p < 0.5 ? Math.pow(2, 20 * p - 10) / 2 : (2 - Math.pow(2, -20 * p + 10)) / 2;
+        else if (es === 'circin') e = 1 - Math.sqrt(Math.max(0, 1 - p * p));
+        else if (es === 'circout') e = Math.sqrt(Math.max(0, 1 - Math.pow(p - 1, 2)));
+        else if (es === 'circinout') e = p < 0.5 ? (1 - Math.sqrt(Math.max(0, 1 - Math.pow(2 * p, 2)))) / 2 : (Math.sqrt(Math.max(0, 1 - Math.pow(-2 * p + 2, 2))) + 1) / 2;
+        else if (es === 'backin') e = c3 * p * p * p - c1 * p * p;
+        else if (es === 'backout') e = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+        else if (es === 'backinout') e = p < 0.5 ? (Math.pow(2 * p, 2) * ((c2 + 1) * 2 * p - c2)) / 2 : (Math.pow(2 * p - 2, 2) * ((c2 + 1) * (p * 2 - 2) + c2) + 2) / 2;
+        else if (es === 'bouncein') e = 1 - bounceOut(1 - p);
+        else if (es === 'bounceout') e = bounceOut(p);
+        else if (es === 'bounceinout') e = p < 0.5 ? (1 - bounceOut(1 - 2 * p)) / 2 : (1 + bounceOut(2 * p - 1)) / 2;
+        else if (es === 'elasticin') e = p === 0 ? 0 : p === 1 ? 1 : -Math.pow(2, 10 * p - 10) * Math.sin((p * 10 - 10.75) * ((2 * Math.PI) / 3));
+        else if (es === 'elasticout') e = p === 0 ? 0 : p === 1 ? 1 : Math.pow(2, -10 * p) * Math.sin((p * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
+        else if (es === 'elasticinout') e = p === 0 ? 0 : p === 1 ? 1 : p < 0.5 ? -(Math.pow(2, 20 * p - 10) * Math.sin((20 * p - 11.125) * ((2 * Math.PI) / 4.5))) / 2 : (Math.pow(2, -20 * p + 10) * Math.sin((20 * p - 11.125) * ((2 * Math.PI) / 4.5))) / 2 + 1;
+        else if (es === 'smoothstepin') e = 2 * p * p * (1.5 - p);
+        else if (es === 'smoothstepout') { const q = 1 - p; e = 1 - 2 * q * q * (1.5 - q); }
+        else if (es === 'smoothstepinout') e = p * p * (3 - 2 * p);
         const cur = tw.from + (tw.to - tw.from) * e;
         if (tw.prop === '__color') {
           const obj = this.charProps[tw.target] || this.luaSprites.get(tw.target);
@@ -4813,6 +4846,88 @@
       if (useWebGL) {
         this.webglFx.render(this.fx, timeSec);
       }
+
+      if (this.debugOverlayVisible) {
+        this._drawDebugOverlay(ctx, timeSec);
+      }
+    }
+
+    toggleDebugOverlay() {
+      this.debugOverlayVisible = !this.debugOverlayVisible;
+      return this.debugOverlayVisible;
+    }
+
+    getModDebugReport() {
+      const st = this._getEffectiveTimeMs?.() ?? 0;
+      const bpm = this._tempoPosition?.(st)?.bpm ?? (this.song?.bpm || 0);
+      const hxErrors = (this.hxRuntimes || []).filter((r) => r && r.lastError).map((r) => ({ name: r.name || 'script.hx', error: String(r.lastError) }));
+      return {
+        timestamp: new Date().toISOString(),
+        song: {
+          id: this.song?.id || null,
+          title: this.song?.title || null,
+          difficulty: this.difficulty || null,
+          bpm,
+          mode: this.mode,
+          timeMs: Math.round(st),
+          curBeat: Math.max(0, this.lastBeatIndex),
+          curStep: Math.max(0, this.lastStepIndex),
+        },
+        renderer: this.webglFx?.ready ? 'WebGL+2D' : 'Canvas2D',
+        camera: {
+          zoom: Number((this.luaCamZoom ?? (this.song?.stageData?.defaultZoom || 1)).toFixed(3)),
+          angle: Number((this.luaCamAngle || 0).toFixed(2)),
+          hudZoom: Number((this.luaHudZoom ?? 1).toFixed(3)),
+          hudAngle: Number((this.luaHudAngle || 0).toFixed(2)),
+        },
+        scripts: {
+          luaCount: this.luaRuntimes?.length || 0,
+          hscriptCount: this.hxRuntimes?.length || 0,
+          luaSprites: this.luaSprites?.size || 0,
+          activeTweens: this.tweens?.size || 0,
+          activeTimers: this.luaTimers?.size || 0,
+        },
+        unknownLuaApis: Array.from(this.modDebugUnknownApis || []),
+        hscriptErrors: hxErrors,
+      };
+    }
+
+    _drawDebugOverlay(ctx, timeSec) {
+      const nowMs = (timeSec || 0) * 1000;
+      if (this.debugLastFrameMs > 0) {
+        const dt = nowMs - this.debugLastFrameMs;
+        if (dt > 0) this.debugFps = Math.round(1000 / dt);
+      }
+      this.debugLastFrameMs = nowMs;
+      const r = this.getModDebugReport();
+      const lines = [
+        `FANG DEBUG (F3)  |  FPS: ${this.debugFps}  |  ${r.renderer}`,
+        `Song: ${r.song.title || '-'} [${r.song.difficulty || '-'}]  Mode: ${r.song.mode}`,
+        `Beat: ${r.song.curBeat}  Step: ${r.song.curStep}  BPM: ${Math.round(r.song.bpm)}  Time: ${(r.song.timeMs / 1000).toFixed(2)}s`,
+        `Cam: zoom=${r.camera.zoom} angle=${r.camera.angle}  HUD: zoom=${r.camera.hudZoom} angle=${r.camera.hudAngle}`,
+        `Scripts: Lua=${r.scripts.luaCount} HX=${r.scripts.hscriptCount} Sprites=${r.scripts.luaSprites} Tweens=${r.scripts.activeTweens}`,
+        `Unknown Lua APIs (${r.unknownLuaApis.length}): ${r.unknownLuaApis.slice(0, 6).join(', ') || 'none'}`,
+        `HX Errors (${r.hscriptErrors.length}): ${r.hscriptErrors[0]?.error?.slice(0, 60) || 'none'}`,
+      ];
+      ctx.save();
+      ctx.font = '600 12px monospace';
+      const pad = 10;
+      const lh = 16;
+      const boxW = Math.min(this.width - 20, 490);
+      const boxH = lines.length * lh + pad * 2;
+      ctx.fillStyle = 'rgba(10, 12, 24, 0.82)';
+      ctx.strokeStyle = 'rgba(255, 222, 59, 0.7)';
+      ctx.lineWidth = 1;
+      ctx.fillRect(10, 10, boxW, boxH);
+      ctx.strokeRect(10, 10, boxW, boxH);
+      ctx.fillStyle = '#f6f8ff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      lines.forEach((line, i) => {
+        ctx.fillStyle = i === 0 ? '#ffde3b' : (i >= 5 && (r.unknownLuaApis.length || r.hscriptErrors.length)) ? '#ff8b8b' : '#e6ecff';
+        ctx.fillText(line, 10 + pad, 10 + pad + i * lh, boxW - pad * 2);
+      });
+      ctx.restore();
     }
 
     _warmGpuImage(img) {

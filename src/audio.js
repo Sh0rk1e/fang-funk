@@ -298,7 +298,7 @@
       this.customSource = null;
     }
 
-    playTaggedSfx(tag, buf, volume = 1.0, rate = 1.0) {
+    playTaggedSfx(tag, buf, volume = 1.0, rate = 1.0, onEnded = null) {
       if (!tag || !buf) return;
       this.stopTaggedSfx(tag);
       this.ensureContext();
@@ -318,11 +318,13 @@
           volume: vol,
           paused: false,
           rate: src.playbackRate.value,
+          onEnded: typeof onEnded === 'function' ? onEnded : null,
         };
         this.taggedSfx.set(tag, entry);
         src.onended = () => {
           if (this.taggedSfx.get(tag) === entry && !entry.paused) {
             this.taggedSfx.delete(tag);
+            if (entry.onEnded) entry.onEnded(tag);
           }
         };
         src.start(0, 0);
@@ -360,6 +362,7 @@
         src.onended = () => {
           if (this.taggedSfx.get(tag) === entry && !entry.paused) {
             this.taggedSfx.delete(tag);
+            if (entry.onEnded) entry.onEnded(tag);
           }
         };
         src.start(0, entry.offsetSec);
@@ -375,6 +378,22 @@
         entry.src = null;
       }
       this.taggedSfx.delete(tag);
+    }
+
+    hasTaggedSfx(tag) {
+      return this.taggedSfx.has(tag);
+    }
+
+    cancelTaggedSfxFade(tag) {
+      const entry = this.taggedSfx.get(tag);
+      if (!entry || !this.ctx) return;
+      try {
+        const now = this.ctx.currentTime;
+        const cur = entry.gain.gain.value;
+        entry.gain.gain.cancelScheduledValues(now);
+        entry.gain.gain.setValueAtTime(cur, now);
+        entry.volume = cur;
+      } catch (_) {}
     }
 
     fadeTaggedSfx(tag, durationSec = 0.5, fromVal = null, toVal = 0) {

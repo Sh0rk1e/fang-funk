@@ -1365,6 +1365,23 @@
     return fallbacks[code];
   }
 
+  const btnExportModDebug = document.getElementById('btnExportModDebug');
+  if (btnExportModDebug) {
+    btnExportModDebug.addEventListener('click', () => {
+      const report = typeof game.getModDebugReport === 'function' ? game.getModDebugReport() : { error: 'unavailable' };
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'fang-funk-debug-report.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('Exported fang-funk-debug-report.json');
+    });
+  }
+
   window.addEventListener('keydown', (e) => {
     if (rebindingLane !== null) {
       e.preventDefault();
@@ -1387,6 +1404,15 @@
 
     if (!e.repeat && typeof game.handleRawKeyDown === 'function') {
       game.handleRawKeyDown(e.key);
+    }
+
+    if (e.code === 'F3') {
+      e.preventDefault();
+      if (typeof game.toggleDebugOverlay === 'function') {
+        const on = game.toggleDebugOverlay();
+        showToast(on ? 'Debug overlay ON (F3)' : 'Debug overlay OFF');
+      }
+      return;
     }
 
     if (e.code === 'Escape' || e.code === 'KeyP') {

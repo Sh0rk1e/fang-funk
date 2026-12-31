@@ -110,3 +110,16 @@ test('fires onTweenCompleted for instant note and camera angle tweens in game ho
   assert.match(source, /target\.startsWith\('__noteY_'\)[\s\S]{0,260}onTweenCompleted/);
   assert.match(source, /prop === 'angle'[\s\S]{0,360}target === 'camHUD'[\s\S]{0,200}onTweenCompleted/);
 });
+
+test('supports soundFadeCancel, luaSoundExists, onSoundFinished, and extended easing curves', () => {
+  const gameSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8');
+  const audioSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'audio.js'), 'utf8');
+  assert.match(audioSrc, /hasTaggedSfx\(/);
+  assert.match(audioSrc, /cancelTaggedSfxFade\(/);
+  assert.match(gameSrc, /fn === 'soundFadeCancel'/);
+  assert.match(gameSrc, /fn === 'luaSoundExists'/);
+  assert.match(gameSrc, /onSoundFinished/);
+  for (const ease of ['expoin', 'expoout', 'expoinout', 'circin', 'circout', 'circinout', 'backin', 'backout', 'backinout', 'bouncein', 'bounceinout', 'elasticin', 'elasticinout', 'smoothstepin', 'smoothstepout', 'smoothstepinout']) {
+    assert.ok(gameSrc.includes(`'${ease}'`), `missing easing curve: ${ease}`);
+  }
+});

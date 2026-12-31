@@ -1093,10 +1093,10 @@
             loadAnimatedSprite: (name) => vfs.loadAnimatedSprite(name),
             loadNoteAtlas: (name) => vfs.loadNoteAtlas(name),
             loadSound: (name) => vfs.loadSound(name),
-            playSound: async (name, vol = 1.0, tag = '') => {
+            playSound: async (name, vol = 1.0, tag = '', onEnded = null) => {
               const buf = await vfs.loadSound(name);
               if (!buf) return;
-              if (tag) window.FangAudio.playTaggedSfx(String(tag), buf, Number(vol) ?? 1);
+              if (tag) window.FangAudio.playTaggedSfx(String(tag), buf, Number(vol) ?? 1, 1.0, onEnded);
               else window.FangAudio.playSfxBuffer(buf, Number(vol) ?? 1);
             },
           };
