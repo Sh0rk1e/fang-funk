@@ -91,7 +91,7 @@
         continue;
       }
       const three = clean.slice(i, i + 3);
-      if (three === '??=') {
+      if (three === '??=' || three === '>>>') {
         tokens.push({ t: 'op', v: three });
         i += 3;
         continue;
@@ -102,7 +102,7 @@
         i += 3;
         continue;
       }
-      if (['==', '!=', '<=', '>=', '&&', '||', '+=', '-=', '*=', '/=', '%=', '->', '=>', '?.', '??', '++', '--'].includes(two)) {
+      if (['==', '!=', '<=', '>=', '&&', '||', '+=', '-=', '*=', '/=', '%=', '->', '=>', '?.', '??', '++', '--', '<<', '>>'].includes(two)) {
         tokens.push({ t: 'op', v: two });
         i += 2;
         continue;
@@ -156,10 +156,13 @@
       while (i < toks.length) {
         const k = peek();
         if (k.t === 'op' && k.v === '<') { depth++; eat(); continue; }
-        if (k.t === 'op' && k.v === '>') { if (depth > 0) { depth--; eat(); continue; } break; }
+        if (k.t === 'op' && (k.v === '>' || k.v === '>>' || k.v === '>>>')) {
+          if (depth > 0) { depth = Math.max(0, depth - k.v.length); eat(); continue; }
+          break;
+        }
         if (depth === 0 && k.t === 'id' && ['return', 'if', 'for', 'while'].includes(k.v)) break;
         if (depth === 0 && k.t === 'op' && ['=', ';', ',', ')'].includes(k.v)) break;
-        if (k.t === 'id' || (k.t === 'op' && k.v === '.')) { eat(); continue; }
+        if (k.t === 'id' || (k.t === 'op' && (k.v === '.' || k.v === ','))) { eat(); continue; }
         break;
       }
     }
@@ -526,12 +529,30 @@
             continue;
           }
         }
-        if (tk.v === 'function' && blockToks[j + 1]?.v === '(') {
-          let close = j + 2, depth = 1;
+        if (tk.v === 'function' && (blockToks[j + 1]?.v === '(' || (blockToks[j + 1]?.t === 'id' && blockToks[j + 2]?.v === '('))) {
+          const isNamed = blockToks[j + 1]?.t === 'id';
+          const fname = isNamed ? blockToks[j + 1].v : '';
+          const openIdx = isNamed ? j + 2 : j + 1;
+          let close = openIdx + 1, depth = 1;
           for (; close < blockToks.length && depth; close++) {
             if (blockToks[close].v === '(') depth++;
             else if (blockToks[close].v === ')') depth--;
           }
+          const paramClose = close - 1;
+          // Skip optional return type annotation `: Type`
+          if (blockToks[close]?.v === ':') {
+            close++;
+            let dp = 0;
+            while (close < blockToks.length) {
+              const ck = blockToks[close];
+              if (ck.t === 'op' && ck.v === '<') { dp++; close++; continue; }
+              if (ck.t === 'op' && ck.v === '>') { if (dp > 0) { dp--; close++; continue; } break; }
+              if (dp === 0 && (ck.v === '{' || ck.v === ';' || (ck.t === 'id' && ['if', 'return', 'var', 'for', 'while', 'switch'].includes(ck.v)))) break;
+              close++;
+            }
+          }
+          const fnHead = isNamed ? `function ${fname}(` : 'function (';
+          const params = formatTokens(stripParameterTypes(blockToks.slice(openIdx + 1, paramClose)));
           if (blockToks[close]?.v === 'if') {
             let end = close, braces = 0, parens = 0;
             for (; end < blockToks.length; end++) {
@@ -542,20 +563,22 @@
               else if (v === '}') braces--;
               else if (v === ';' && !parens && !braces) break;
             }
-            res.push('function (' + convertBlock(blockToks.slice(j + 2, close - 1)) + ') { ' +
+            res.push(fnHead + params + ') { ' +
               convertBlock(blockToks.slice(close, end)) + '; }');
             j = end;
             continue;
           }
-          const params = formatTokens(stripParameterTypes(blockToks.slice(j + 2, close - 1)));
           if (blockToks[close]?.v === '{') {
             let end = close + 1, braces = 1;
             for (; end < blockToks.length && braces; end++) {
               if (blockToks[end].v === '{') braces++;
               else if (blockToks[end].v === '}') braces--;
             }
-            res.push('function (' + params + ') { ' + convertBlock(blockToks.slice(close + 1, end - 1)) + ' }');
+            res.push(fnHead + params + ') { ' + convertBlock(blockToks.slice(close + 1, end - 1)) + ' }');
             j = end;
+            if (blockToks[j]?.t === 'id' && ['if', 'for', 'while', 'switch', 'var', 'return'].includes(blockToks[j].v)) {
+              res.push(';');
+            }
             continue;
           }
           let end = close, parens = 0, brackets = 0, braces = 0;
@@ -570,7 +593,7 @@
             else if (v === '}') { if (!braces) break; braces--; }
           }
           const body = convertBlock(blockToks.slice(close, end));
-          res.push('function (' + params + ') { ' + (/^\s*(?:return|throw|if|for|while|switch|var|const|let)\b/.test(body) ? body : 'return ' + body) + '; }');
+          res.push(fnHead + params + ') { ' + (/^\s*(?:return|throw|if|for|while|switch|var|const|let)\b/.test(body) ? body : 'return ' + body) + '; }');
           j = end;
           continue;
         }
@@ -657,7 +680,7 @@
           continue;
         }
         if (tk.t === 'id' && tk.v === 'var') {
-          res.push('let');
+          res.push('var');
           j++;
           if (blockToks[j]?.t === 'id') {
             res.push(blockToks[j].v);
@@ -668,9 +691,12 @@
               while (j < blockToks.length) {
                 const ck = blockToks[j];
                 if (ck.t === 'op' && ck.v === '<') { dp++; j++; continue; }
-                if (ck.t === 'op' && ck.v === '>') { if (dp > 0) { dp--; j++; continue; } break; }
+                if (ck.t === 'op' && (ck.v === '>' || ck.v === '>>' || ck.v === '>>>')) {
+                  if (dp > 0) { dp = Math.max(0, dp - ck.v.length); j++; continue; }
+                  break;
+                }
                 if (dp === 0 && ck.t === 'op' && ['=', ';', ',', ')'].includes(ck.v)) break;
-                if (ck.t === 'id' || (ck.t === 'op' && ck.v === '.')) { j++; continue; }
+                if (ck.t === 'id' || (ck.t === 'op' && (ck.v === '.' || ck.v === ','))) { j++; continue; }
                 break;
               }
             }
@@ -678,6 +704,19 @@
           continue;
         }
         if (tk.t === 'op' && tk.v === '->') {
+          if (blockToks[j + 1]?.v === '{') {
+            let end = j + 2, braces = 1;
+            for (; end < blockToks.length && braces; end++) {
+              if (blockToks[end].v === '{') braces++;
+              else if (blockToks[end].v === '}') braces--;
+            }
+            res.push('=> { ' + convertBlock(blockToks.slice(j + 2, end - 1)) + ' }');
+            j = end;
+            if (blockToks[j]?.t === 'id' && ['if', 'for', 'while', 'switch', 'var', 'return'].includes(blockToks[j].v)) {
+              res.push(';');
+            }
+            continue;
+          }
           // Haxe permits an if statement as the body of an arrow function.
           if (blockToks[j + 1]?.v === 'if') {
             const start = j + 1;
@@ -690,6 +729,9 @@
             if (opened && depth === 0) {
               res.push('=> { ' + convertBlock(blockToks.slice(start, end)) + ' }');
               j = end;
+              if (blockToks[j]?.t === 'id' && ['if', 'for', 'while', 'switch', 'var', 'return'].includes(blockToks[j].v)) {
+                res.push(';');
+              }
               continue;
             }
             // Haxe allows a single if statement as an arrow body, e.g. `v -> if (v) finish()`.
@@ -720,6 +762,63 @@
             }
           }
           res.push('=>');
+          j++;
+          continue;
+        }
+        if (tk.t === 'id' && tk.v === 'switch' && blockToks[j + 1]?.v === '(') {
+          const prev = res[res.length - 1];
+          const isExprSwitch = prev && ['+', '-', '*', '/', '%', '=', '+=', '-=', '(', ',', '?', ':', 'return', '??', '||', '&&'].includes(prev);
+          if (isExprSwitch) {
+            let pEnd = j + 2, pDepth = 1;
+            for (; pEnd < blockToks.length && pDepth; pEnd++) {
+              if (blockToks[pEnd].v === '(') pDepth++;
+              else if (blockToks[pEnd].v === ')') pDepth--;
+            }
+            if (blockToks[pEnd]?.v === '{') {
+              let bEnd = pEnd + 1, bDepth = 1;
+              for (; bEnd < blockToks.length && bDepth; bEnd++) {
+                if (blockToks[bEnd].v === '{') bDepth++;
+                else if (blockToks[bEnd].v === '}') bDepth--;
+              }
+              const cond = formatTokens(blockToks.slice(j + 2, pEnd - 1));
+              const bodyToks = blockToks.slice(pEnd + 1, bEnd - 1);
+              const cases = [];
+              let k = 0;
+              while (k < bodyToks.length) {
+                if (bodyToks[k].t === 'id' && (bodyToks[k].v === 'case' || bodyToks[k].v === 'default')) {
+                  const isDefault = bodyToks[k].v === 'default';
+                  k++;
+                  let colon = k;
+                  while (colon < bodyToks.length && bodyToks[colon].v !== ':') colon++;
+                  const label = isDefault ? 'default:' : 'case ' + formatTokens(bodyToks.slice(k, colon)) + ':';
+                  let nextCase = colon + 1, d = 0;
+                  while (nextCase < bodyToks.length) {
+                    const v = bodyToks[nextCase].v;
+                    if (v === '{' || v === '(' || v === '[') d++;
+                    else if (v === '}' || v === ')' || v === ']') d--;
+                    else if (d === 0 && bodyToks[nextCase].t === 'id' && (v === 'case' || v === 'default')) break;
+                    nextCase++;
+                  }
+                  const exprStr = convertBlock(bodyToks.slice(colon + 1, nextCase)).replace(/;\s*$/, '').trim();
+                  const retStmt = /^\s*(?:return|throw)\b/.test(exprStr) ? exprStr : `return ${exprStr}`;
+                  cases.push(`${label} ${retStmt};`);
+                  k = nextCase;
+                } else {
+                  k++;
+                }
+              }
+              res.push(`(() => { switch (${cond}) { ${cases.join(' ')} } })()`);
+              j = bEnd;
+              continue;
+            }
+          }
+        }
+        if (tk.t === 'id' && tk.v === 'else') {
+          const prev = res[res.length - 1];
+          if (prev && !prev.endsWith(';') && !prev.endsWith('}') && prev !== '{') {
+            res.push(';');
+          }
+          res.push('else');
           j++;
           continue;
         }

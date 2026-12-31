@@ -177,6 +177,9 @@
       this.luaSprites = new Map();
       this.tweens = new Map();
       this.luaTimers = new Map();
+      this.pressedKeys = new Set();
+      this.justPressedKeys = new Set();
+      this.justReleasedKeys = new Set();
       this.noteAngleOffsets = [0, 0, 0, 0, 0, 0, 0, 0];
       this.noteAlphaOverrides = [1, 1, 1, 1, 1, 1, 1, 1];
       this.noteYOffsets = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -347,6 +350,9 @@
       this.luaSprites = new Map();
       this.tweens = new Map();
       this.luaTimers = new Map();
+      this.pressedKeys = new Set();
+      this.justPressedKeys = new Set();
+      this.justReleasedKeys = new Set();
       this.noteAngleOffsets = [0, 0, 0, 0, 0, 0, 0, 0];
       this.noteAlphaOverrides = [1, 1, 1, 1, 1, 1, 1, 1];
       this.noteYOffsets = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -513,10 +519,25 @@
       this.countdownTimer = Math.max(0.1, 60 / (this.song.bpm || 120));
     }
 
+    handleRawKeyDown(key) {
+      const k = String(key || '').toUpperCase();
+      if (!k) return;
+      if (!this.pressedKeys.has(k)) this.justPressedKeys.add(k);
+      this.pressedKeys.add(k);
+    }
+
+    handleRawKeyUp(key) {
+      const k = String(key || '').toUpperCase();
+      if (!k) return;
+      this.pressedKeys.delete(k);
+      this.justReleasedKeys.add(k);
+    }
+
     pause() {
       if (this.mode !== 'playing') return;
       this.mode = 'paused';
       window.FangAudio.pause();
+      this._luaCallAll('onPause');
       this._hxCallAll('onGamePause');
       this._openCodenamePauseScript();
     }
@@ -526,6 +547,7 @@
       this._closeCodenamePauseScript();
       this.mode = 'playing';
       window.FangAudio.resume(this.useCustomAudio);
+      this._luaCallAll('onResume');
       this._hxCallAll('onSubstateClose');
     }
 
@@ -1124,6 +1146,7 @@
           this.beatPulse = 1.0;
           if (this.countdownValue >= 0) {
             window.FangAudio.playCountdownTick(this.countdownValue);
+            this._luaCallAll('onCountdownTick', 3 - this.countdownValue);
             this.countdownTimer = 0.54;
           } else {
             this.mode = 'playing';
@@ -1139,6 +1162,7 @@
               this.modifiers.playbackRate,
               this.modifiers.metronome
             );
+            this._luaCallAll('onCountdownTick', 4);
             this._luaCallAll('onSongStart');
             this._hxCallAll('onSongStart');
           }
@@ -1262,6 +1286,8 @@
         }
       }
       this._luaCallAll('onUpdate', dt);
+      this.justPressedKeys.clear();
+      this.justReleasedKeys.clear();
       this._hxCallAll('update', dt);
       this._hxCallAll('postUpdate', dt);
       this.luaSprites.forEach((sp) => {
@@ -3475,8 +3501,30 @@
               });
             }
           } else if (fn === 'playSound') {
-            const [name, vol = 1] = args;
-            assets.playSound(String(name), Number(vol) || 1);
+            const [name, vol = 1, tag = ''] = args;
+            assets.playSound(String(name), vol == null ? 1 : Number(vol), tag ? String(tag) : '');
+          } else if (fn === 'pauseSound') {
+            window.FangAudio.pauseTaggedSfx?.(String(args[0] || ''));
+          } else if (fn === 'resumeSound') {
+            window.FangAudio.resumeTaggedSfx?.(String(args[0] || ''));
+          } else if (fn === 'stopSound') {
+            window.FangAudio.stopTaggedSfx?.(String(args[0] || ''));
+          } else if (fn === 'soundFadeIn') {
+            const [tag, dur = 0.5, fromVal = 0, toVal = 1] = args;
+            window.FangAudio.fadeTaggedSfx?.(String(tag || ''), Number(dur), Number(fromVal), Number(toVal));
+          } else if (fn === 'soundFadeOut') {
+            const [tag, dur = 0.5, toVal = 0] = args;
+            window.FangAudio.fadeTaggedSfx?.(String(tag || ''), Number(dur), null, Number(toVal));
+          } else if (fn === 'getSoundVolume') {
+            return window.FangAudio.getTaggedSfxVolume?.(String(args[0] || '')) ?? 0;
+          } else if (fn === 'getSoundTime') {
+            return window.FangAudio.getTaggedSfxTime?.(String(args[0] || '')) ?? 0;
+          } else if (fn === 'keyboardJustPressed') {
+            return self.justPressedKeys.has(String(args[0] || '').toUpperCase());
+          } else if (fn === 'keyboardPressed') {
+            return self.pressedKeys.has(String(args[0] || '').toUpperCase());
+          } else if (fn === 'keyboardReleased') {
+            return self.justReleasedKeys.has(String(args[0] || '').toUpperCase());
           } else if (fn === 'precacheSound') {
             const name = String(args[0] || '').trim();
             if (name) Promise.resolve(assets.loadSound?.(name)).catch(() => {});
@@ -3615,9 +3663,56 @@
         this.tweens.set(tag, { tag, target, prop, from, to: toVal, t: 0, dur: Math.max(0.01, dur), ease });
         return;
       }
+      if (target.startsWith('__noteAngle_')) {
+        const idx = Number(target.slice(12));
+        const from = this.noteAngleOffsets[idx] || 0;
+        if (dur <= 0.011) {
+          this.noteAngleOffsets[idx] = toVal;
+          this._luaCallAll('onTweenCompleted', tag);
+          return;
+        }
+        this.tweens.set(tag, { tag, target, prop, from, to: toVal, t: 0, dur: Math.max(0.01, dur), ease });
+        return;
+      }
+      if (target.startsWith('__noteAlpha_')) {
+        const idx = Number(target.slice(12));
+        const from = this.noteAlphaOverrides[idx] ?? 1;
+        if (dur <= 0.011) {
+          this.noteAlphaOverrides[idx] = Math.max(0, Math.min(1, toVal));
+          this._luaCallAll('onTweenCompleted', tag);
+          return;
+        }
+        this.tweens.set(tag, { tag, target, prop, from, to: toVal, t: 0, dur: Math.max(0.01, dur), ease });
+        return;
+      }
+      if (target.startsWith('__noteY_')) {
+        const idx = Number(target.slice(8));
+        const from = this.noteYOffsets[idx] || 0;
+        if (dur <= 0.011) {
+          this.noteYOffsets[idx] = toVal;
+          this._luaCallAll('onTweenCompleted', tag);
+          return;
+        }
+        this.tweens.set(tag, { tag, target, prop, from, to: toVal, t: 0, dur: Math.max(0.01, dur), ease });
+        return;
+      }
       if (prop === 'angle') {
+        if (target === 'camHUD') {
+          const from = this.luaHudAngle || 0;
+          if (dur <= 0.011) {
+            this.luaHudAngle = toVal;
+            this._luaCallAll('onTweenCompleted', tag);
+            return;
+          }
+          this.tweens.set(tag, { tag, target: 'camHUD', prop, from, to: toVal, t: 0, dur: Math.max(0.01, dur), ease });
+          return;
+        }
         const from = this.luaCamAngle || 0;
-        if (dur <= 0.011) { this.luaCamAngle = toVal; return; }
+        if (dur <= 0.011) {
+          this.luaCamAngle = toVal;
+          this._luaCallAll('onTweenCompleted', tag);
+          return;
+        }
         this.tweens.set(tag, { tag, target, prop, from, to: toVal, t: 0, dur: Math.max(0.01, dur), ease });
         return;
       }

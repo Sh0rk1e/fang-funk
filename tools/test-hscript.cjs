@@ -137,3 +137,42 @@ test('engine camera globals can be synchronized across event and song scripts', 
   assert.ok(Math.abs(owner.call('update') - 0.82) < 1e-9);
   assert.equal(event.lastError, null);
 });
+
+test('supports nested generics, shift operators, local typed functions, and shadowed vars', () => {
+  const code = `
+    var table:Map<String, Array<Float>> = null;
+    function run(a:Int) {
+      function helper(x:Int, label:String):Int {
+        var label = label + "!";
+        return (x << 4) + label.length;
+      }
+      var res = 0;
+      if (a > 0) res = helper(a, "hi") else res = -1;
+      return res;
+    }
+  `;
+  const rt = FangHScript.createRuntime(code, {});
+  assert.equal(rt.lastError, null);
+  assert.equal(rt.call('run', 2), 35);
+  assert.equal(rt.call('run', 0), -1);
+});
+
+test('supports arrow block before if and switch expressions in concatenation', () => {
+  const code = `
+    public var last = "";
+    function check(flag:Bool, name:String) {
+      var cb = (v:String) -> { last = v; }
+      if (flag) cb("yes");
+      return "rpc." + switch (name) {
+        case "Chart Editor": "choosingChart";
+        case "Stage Editor": "choosingStage";
+        default: "other";
+      };
+    }
+  `;
+  const rt = FangHScript.createRuntime(code, {}, ['last']);
+  assert.equal(rt.lastError, null);
+  assert.equal(rt.call('check', true, 'Chart Editor'), 'rpc.choosingChart');
+  assert.equal(rt.state().last, 'yes');
+  assert.equal(rt.call('check', false, 'Unknown'), 'rpc.other');
+});

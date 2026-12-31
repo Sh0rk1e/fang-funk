@@ -1385,6 +1385,10 @@
 
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
 
+    if (!e.repeat && typeof game.handleRawKeyDown === 'function') {
+      game.handleRawKeyDown(e.key);
+    }
+
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (game.mode === 'playing' || game.mode === 'paused') {
         e.preventDefault();
@@ -1424,6 +1428,9 @@
   });
 
   window.addEventListener('keyup', (e) => {
+    if (typeof game.handleRawKeyUp === 'function') {
+      game.handleRawKeyUp(e.key);
+    }
     const lane = resolveLaneFromCode(e.code);
     if (lane !== undefined) game.handleLaneRelease(lane);
   });

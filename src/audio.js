@@ -41,6 +41,7 @@
       this.customSource = null;
       this.activeSources = [];    // currently playing BufferSourceNodes
       this.sfxSources = new Set(); // tracked mod SFX sources
+      this.taggedSfx = new Map();  // tag -> { buf, src, gain, startTime, offsetSec, volume, paused, rate }
       this.playerStemGain = null;
       this.oppStemGain = null;
       this.sharedVoiceGain = null;
@@ -293,7 +294,114 @@
       this.activeSources = [];
       this.sfxSources.forEach((s) => { try { s.stop(); } catch (_) {} });
       this.sfxSources.clear();
+      this.taggedSfx.forEach((_, tag) => this.stopTaggedSfx(tag));
       this.customSource = null;
+    }
+
+    playTaggedSfx(tag, buf, volume = 1.0, rate = 1.0) {
+      if (!tag || !buf) return;
+      this.stopTaggedSfx(tag);
+      this.ensureContext();
+      try {
+        const src = this.ctx.createBufferSource();
+        const g = this.ctx.createGain();
+        const vol = Math.max(0, Math.min(1, Number(volume)));
+        g.gain.value = vol;
+        src.buffer = buf;
+        src.playbackRate.value = Math.max(0.1, Number(rate) || 1);
+        src.connect(g);
+        g.connect(this.sfxGain || this.masterGain);
+        const entry = {
+          tag, buf, src, gain: g,
+          startTime: this.ctx.currentTime,
+          offsetSec: 0,
+          volume: vol,
+          paused: false,
+          rate: src.playbackRate.value,
+        };
+        this.taggedSfx.set(tag, entry);
+        src.onended = () => {
+          if (this.taggedSfx.get(tag) === entry && !entry.paused) {
+            this.taggedSfx.delete(tag);
+          }
+        };
+        src.start(0, 0);
+      } catch (_) {}
+    }
+
+    pauseTaggedSfx(tag) {
+      const entry = this.taggedSfx.get(tag);
+      if (!entry || entry.paused) return;
+      const elapsed = Math.max(0, (this.ctx.currentTime - entry.startTime) * entry.rate);
+      entry.offsetSec = Math.min(entry.buf.duration, entry.offsetSec + elapsed);
+      entry.paused = true;
+      if (entry.src) {
+        try { entry.src.stop(); } catch (_) {}
+        entry.src = null;
+      }
+    }
+
+    resumeTaggedSfx(tag) {
+      const entry = this.taggedSfx.get(tag);
+      if (!entry || !entry.paused) return;
+      if (entry.offsetSec >= entry.buf.duration) {
+        this.taggedSfx.delete(tag);
+        return;
+      }
+      this.ensureContext();
+      try {
+        const src = this.ctx.createBufferSource();
+        src.buffer = entry.buf;
+        src.playbackRate.value = entry.rate;
+        src.connect(entry.gain);
+        entry.src = src;
+        entry.startTime = this.ctx.currentTime;
+        entry.paused = false;
+        src.onended = () => {
+          if (this.taggedSfx.get(tag) === entry && !entry.paused) {
+            this.taggedSfx.delete(tag);
+          }
+        };
+        src.start(0, entry.offsetSec);
+      } catch (_) {}
+    }
+
+    stopTaggedSfx(tag) {
+      const entry = this.taggedSfx.get(tag);
+      if (!entry) return;
+      entry.paused = true;
+      if (entry.src) {
+        try { entry.src.stop(); } catch (_) {}
+        entry.src = null;
+      }
+      this.taggedSfx.delete(tag);
+    }
+
+    fadeTaggedSfx(tag, durationSec = 0.5, fromVal = null, toVal = 0) {
+      const entry = this.taggedSfx.get(tag);
+      if (!entry || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const to = Math.max(0, Math.min(1, Number(toVal) || 0));
+      const dur = Math.max(0.01, Number(durationSec) || 0.01);
+      const start = fromVal == null ? entry.volume : Math.max(0, Math.min(1, Number(fromVal) || 0));
+      try {
+        entry.gain.gain.cancelScheduledValues(now);
+        entry.gain.gain.setValueAtTime(start, now);
+        entry.gain.gain.linearRampToValueAtTime(to, now + dur);
+      } catch (_) {}
+      entry.volume = to;
+    }
+
+    getTaggedSfxVolume(tag) {
+      const entry = this.taggedSfx.get(tag);
+      return entry ? entry.volume : 0;
+    }
+
+    getTaggedSfxTime(tag) {
+      const entry = this.taggedSfx.get(tag);
+      if (!entry) return 0;
+      const elapsed = entry.paused ? 0 : Math.max(0, (this.ctx.currentTime - entry.startTime) * entry.rate);
+      return Math.min(entry.buf.duration, entry.offsetSec + elapsed) * 1000;
     }
 
     playSfxBuffer(buf, volume = 1.0) {
