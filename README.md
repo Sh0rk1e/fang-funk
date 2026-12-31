@@ -10,7 +10,7 @@ A browser-based rhythm battle game inspired by **Friday Night Funkin' / PsychEng
   - Dual-stem audio (`Inst` + `Voices`, plus split `Voices-Player` / `Voices-Opponent`)
   - Sparrow `.xml` + `.png` character & GF sprites with exact `position`, `camera_position`, `scale`, `flip_x`, `offsets`, `fps`, `indices`, and rotated frames
   - `stages/*.json`, 2-frame health bar icons, and `healthbar_colors`
-  - Sandboxed Lua 5.1-compatible scripts and a browser HScript compatibility runtime for Codename mods
+  - Sandboxed Lua 5.1-compatible scripts (`onCountdownTick`, `onPause`/`onResume`, `keyboardJustPressed`, tagged SFX pause/resume/fade/query, instant note/camera tweens) and a browser HScript compatibility runtime for Codename mods (including nested generics, shift operators, local typed functions, shadowed vars, and `switch` expressions)
   - Codename XML stages and characters, FlxAnimate sprite atlases, and script-driven cutscenes
   - Browser compatibility is best-effort; native `.dll` plugins, compiled engine code, custom game states, and unsupported engine APIs cannot run in the browser.
 - **Tablet & Touch Friendly** — multi-touch chord & slide lane pads, tappable Fever meter, safe-area insets, `touch-action: none`, and standalone PWA manifest.

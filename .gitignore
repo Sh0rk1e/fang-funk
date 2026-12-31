@@ -4,3 +4,8 @@ Thumbs.db
 node_modules/
 .vscode/
 .idea/
+
+# Optional local base asset bundles (not committed)
+assets/psych-base/
+assets/codename-base/data/
+assets/codename-base/images/
