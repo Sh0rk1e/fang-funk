@@ -1913,7 +1913,14 @@
         get shader() { return sp.shader || null; },
         set shader(v) { sp.shader = v; },
         get camera() { return sp.camera; },
-        set camera(v) { sp.camera = v === camHUD || v?._hudCamera ? 'hud' : 'game'; },
+        set camera(v) {
+          sp.camera = (v === camHUD || v?._hudCamera || (self._cnShared?.camHUD2 && v === self._cnShared.camHUD2)) ? 'hud' : 'game';
+        },
+        get cameras() { return [sp.camera === 'hud' ? camHUD : camGame]; },
+        set cameras(list) {
+          const first = Array.isArray(list) ? list[0] : list;
+          if (first) this.camera = first;
+        },
         scale: {
           get x() { return sp.scaleX; },
           set x(v) { sp.scaleX = Number.isFinite(Number(v)) ? Number(v) : 1; },
@@ -2750,7 +2757,7 @@
         comboGroup: Object.assign(makeDummy(), { forEachAlive(fn) { this.members.filter(x => x?.alive !== false).forEach(fn); }, forEach(fn) { this.members.forEach(fn); } }),
         FlxCamera: function () {
           const cam = makeDummy();
-          cam._hudCamera = true;
+          cam._hudCamera = false;
           cam.bgColor = 0;
           cam.flash = (...args) => camGame.flash(...args);
           cam.fade = (...args) => camGame.fade(...args);
@@ -2861,7 +2868,12 @@
           }
           return obj;
         },
-        add(obj) { return api.insert(0, obj); },
+        add(obj) {
+          let maxOrder = 0;
+          self.luaSprites.forEach((sp) => { if ((sp.order || 0) > maxOrder) maxOrder = sp.order; });
+          for (const cp of Object.values(self.charProps || {})) { if ((cp?.order || 0) > maxOrder) maxOrder = cp.order; }
+          return api.insert(maxOrder + 1, obj);
+        },
         remove(obj) {
           if (obj?._rawSprite) self.luaSprites.delete(obj._rawSprite.tag);
           if (obj?._rawText) self.luaTexts.delete(obj._rawText.tag);

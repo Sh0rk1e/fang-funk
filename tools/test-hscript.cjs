@@ -176,3 +176,11 @@ test('supports arrow block before if and switch expressions in concatenation', (
   assert.equal(rt.state().last, 'yes');
   assert.equal(rt.call('check', false, 'Unknown'), 'rpc.other');
 });
+
+test('keeps generic FlxCamera background layers on game camera and supports cameras array setter', () => {
+  const gameSrc = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'game.js'), 'utf8');
+  assert.match(gameSrc, /FlxCamera:\s*function\s*\(\)\s*\{[\s\S]{0,80}cam\._hudCamera = false;/);
+  assert.match(gameSrc, /set cameras\(list\)/);
+  assert.match(gameSrc, /self\._cnShared\?\.camHUD2 && v === self\._cnShared\.camHUD2/);
+  assert.doesNotMatch(gameSrc, /add\(obj\)\s*\{\s*return api\.insert\(0,\s*obj\);\s*\}/);
+});
