@@ -1422,7 +1422,9 @@
                     timer: 0,
                     visible: true,
                     color: null,
-                    centerOrigin: false,
+                    // In Codename Engine, stage XML <sprite scale="..."> does not call updateHitbox()
+                    // unless updateHitbox="true" is explicitly set, so scaling pivots around center.
+                    centerOrigin: node.getAttribute('updateHitbox') !== 'true' && node.getAttribute('updatehitbox') !== 'true',
                   });
                 }
               }
