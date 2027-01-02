@@ -1228,14 +1228,22 @@
           }
         }
         if (this.song.playerSprite && this.playerPoseTimer <= 0 && beatIdx % 2 === 0) {
-          this.song.playerSprite.dance(beatIdx % 4 === 0);
+          const p = this.song.playerSprite;
+          const pIdle = p.anim === 'idle' || p.anim === `idle${p.idleSuffix || ''}`;
+          if (!pIdle || p.finished || p.usesDancePairs?.()) p.dance(beatIdx % 4 === 0);
         }
         if (this.song.oppSprite && this.oppPoseTimer <= 0 && beatIdx % 2 === 0) {
-          this.song.oppSprite.dance(beatIdx % 4 === 0);
+          const o = this.song.oppSprite;
+          const oIdle = o.anim === 'idle' || o.anim === `idle${o.idleSuffix || ''}`;
+          if (!oIdle || o.finished || o.usesDancePairs?.()) o.dance(beatIdx % 4 === 0);
         }
         if (Array.isArray(this.song.extraSprites)) {
           for (const ex of this.song.extraSprites) {
-            if (ex.sprite && ex.poseTimer <= 0) ex.sprite.dance(beatIdx % 4 === 0);
+            if (ex.sprite && ex.poseTimer <= 0) {
+              const s = ex.sprite;
+              const sIdle = s.anim === 'idle' || s.anim === `idle${s.idleSuffix || ''}`;
+              if (!sIdle || s.finished || s.usesDancePairs?.()) s.dance(beatIdx % 4 === 0);
+            }
           }
         }
         this.luaSprites.forEach((sp) => {
@@ -1292,7 +1300,7 @@
       if (Array.isArray(this.song.extraSprites)) {
         for (const ex of this.song.extraSprites) {
           if (ex.poseTimer > 0) ex.poseTimer = Math.max(0, ex.poseTimer - dt * animRate);
-          if (ex.sprite) ex.sprite.update(dt * animRate);
+          if (ex.sprite) ex.sprite.update(dt);
         }
       }
       this._luaCallAll('onUpdate', dt);
@@ -1337,15 +1345,15 @@
         }
       }
 
-      // Advance custom FNF Sparrow sprite animations in sync with playback rate
+      // Advance custom FNF Sparrow sprite animations at real-time FPS (not slowed down on low playbackRate)
       if (this.song.playerSprite) {
-        this.song.playerSprite.update(dt * animRate);
+        this.song.playerSprite.update(dt);
       }
       if (this.song.oppSprite) {
-        this.song.oppSprite.update(dt * animRate);
+        this.song.oppSprite.update(dt);
       }
       if (this.song.gfSprite) {
-        this.song.gfSprite.update(dt * animRate);
+        this.song.gfSprite.update(dt);
       }
 
       if (this.feverActive) {

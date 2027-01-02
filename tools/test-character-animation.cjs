@@ -45,7 +45,7 @@ test('repeated notes restart a loop continuation', () => {
   assert.equal(sprite.frameIdx, 0);
 });
 
-test('pose timers and sprite updates scale with playbackRate instead of fixed 1.4x decay', () => {
+test('pose timers scale with playbackRate while sprite frames play at real-time FPS without cutting off idle', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const gameSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8');
@@ -53,8 +53,9 @@ test('pose timers and sprite updates scale with playbackRate instead of fixed 1.
   assert.match(gameSrc, /this\.playerPoseTimer = Math\.max\(0, this\.playerPoseTimer - dt \* animRate\);/);
   assert.match(gameSrc, /this\.oppPoseTimer = Math\.max\(0, this\.oppPoseTimer - dt \* animRate\);/);
   assert.match(gameSrc, /this\.gfPoseTimer = Math\.max\(0, this\.gfPoseTimer - dt \* animRate\);/);
-  assert.match(gameSrc, /this\.song\.playerSprite\.update\(dt \* animRate\);/);
-  assert.match(gameSrc, /this\.song\.oppSprite\.update\(dt \* animRate\);/);
-  assert.match(gameSrc, /this\.song\.gfSprite\.update\(dt \* animRate\);/);
+  assert.match(gameSrc, /this\.song\.playerSprite\.update\(dt\);/);
+  assert.match(gameSrc, /this\.song\.oppSprite\.update\(dt\);/);
+  assert.match(gameSrc, /this\.song\.gfSprite\.update\(dt\);/);
+  assert.match(gameSrc, /if \(!pIdle \|\| p\.finished \|\| p\.usesDancePairs\?\.\(\)\) p\.dance\(/);
   assert.doesNotMatch(gameSrc, /playerPoseTimer - dt \* 1\.4/);
 });
