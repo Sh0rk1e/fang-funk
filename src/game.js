@@ -2473,15 +2473,22 @@
       const modchartManager = {
         addModifier() {},
         set(name, _beat, val, player) {
-          const idx = player === 1 ? 1 : 0;
-          if (self.modchart[idx] && name in self.modchart[idx]) self.modchart[idx][name] = Number(val) || 0;
+          const targets = player == null ? [0, 1] : [player === 1 ? 1 : 0];
+          const num = Number(val) || 0;
+          for (const idx of targets) {
+            if (self.modchart[idx] && name in self.modchart[idx]) self.modchart[idx][name] = num;
+          }
         },
-        ease(name, _beat, len, val, _ease, player) {
-          const idx = player === 1 ? 1 : 0;
-          if (self.modchart[idx] && name in self.modchart[idx]) {
-            const bpm = self.liveBpmOverride || self.song.bpm || 120;
-            const dur = Math.max(0.05, (Number(len) || 4) * (60 / bpm));
-            FlxTween.tween(self.modchart[idx], { [name]: Number(val) || 0 }, dur, {});
+        ease(name, _beat, len, val, easeFn, player) {
+          const targets = player == null ? [0, 1] : [player === 1 ? 1 : 0];
+          const bpm = self._tempoPosition?.(self._getEffectiveTimeMs())?.bpm || self.liveBpmOverride || self.song.bpm || 120;
+          const dur = Math.max(0.05, (Number(len) || 4) * (60 / bpm));
+          const num = Number(val) || 0;
+          const opts = easeFn ? { ease: easeFn } : {};
+          for (const idx of targets) {
+            if (self.modchart[idx] && name in self.modchart[idx]) {
+              FlxTween.tween(self.modchart[idx], { [name]: num }, dur, opts);
+            }
           }
         },
       };
@@ -5093,13 +5100,28 @@
         const mc = this.modchart ? this.modchart[n.side === 'player' ? 1 : 0] : null;
         let modX = 0;
         let modY = 0;
+        let modScale = 1;
         if (mc) {
           const songSec = songTime * 0.001;
-          if (Math.abs(mc.drunk) > 0.01) modX += Math.sin(songSec * 2.2 + n.lane * 0.8 + dt * 0.0025) * 18 * mc.drunk;
-          if (Math.abs(mc.wave) > 0.01) modY += Math.sin(songSec * 3.0 + n.lane * 0.9) * 14 * mc.wave;
           const distNorm = Math.max(0, Math.min(1.5, Math.abs(dt) / 900));
-          if (Math.abs(mc.boost) > 0.01) modY += Math.sin(distNorm * Math.PI * 0.5) * 14 * mc.boost * dir;
-          if (Math.abs(mc.brake) > 0.01) modY -= Math.sin(distNorm * Math.PI * 0.5) * 10 * mc.brake * dir;
+          if (Math.abs(mc.drunk) > 0.005) {
+            modX += Math.cos(songSec * 2.4 + n.lane * 0.8 + dt * 0.003) * 56 * mc.drunk;
+          }
+          if (Math.abs(mc.drunkZ) > 0.005) {
+            const z = Math.cos(songSec * 2.1 + n.lane * 0.75 + dt * 0.0028) * 0.25 * mc.drunkZ;
+            modScale = Math.max(0.55, Math.min(1.45, 1 + z));
+          }
+          if (Math.abs(mc.wave) > 0.005) {
+            modY += Math.sin(songSec * 3.2 + n.lane * 0.9 + dt * 0.004) * 32 * mc.wave;
+          }
+          if (Math.abs(mc.boost) > 0.005) {
+            const b = Math.max(-2.5, Math.min(2.5, mc.boost));
+            modY += Math.sin(distNorm * Math.PI * 0.5) * 34 * b * dir;
+          }
+          if (Math.abs(mc.brake) > 0.005) {
+            const br = Math.max(-2.5, Math.min(2.5, mc.brake));
+            modY -= Math.sin(distNorm * Math.PI * 0.5) * 24 * br * dir;
+          }
         }
         const x = baseX + n.lane * l.spacing + modX + dx(n.side, n.lane);
         const y = l.receptorY + dt * speedPxPerMs * dir + modY + dy(n.side, n.lane);
@@ -5148,11 +5170,11 @@
           const alpha = (n.missed ? 0.3 : 1) * this.noteAlphaOverrides[slotIdx];
           const drawnNote = (n.noteType || 'normal') === 'normal' && noteAtlas && drawNoteFn && drawNoteFn(
             ctx, noteAtlas, n.lane, 'note',
-            x, y, targetArrowSize, alpha, this.noteAngleOffsets[slotIdx]
+            x, y, targetArrowSize * modScale, alpha, this.noteAngleOffsets[slotIdx]
           );
           if (!drawnNote) {
             this._drawArrow(
-              ctx, x, y, n.lane, l.arrowRadius * 0.98,
+              ctx, x, y, n.lane, l.arrowRadius * 0.98 * modScale,
               colors[n.lane], INK, alpha,
               n.noteType || 'normal',
               this.noteAngleOffsets[slotIdx]
