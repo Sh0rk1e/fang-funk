@@ -2750,7 +2750,7 @@
         comboGroup: Object.assign(makeDummy(), { forEachAlive(fn) { this.members.filter(x => x?.alive !== false).forEach(fn); }, forEach(fn) { this.members.forEach(fn); } }),
         FlxCamera: function () {
           const cam = makeDummy();
-          cam._hudCamera = true;
+          cam._hudCamera = false;
           cam.bgColor = 0;
           cam.flash = (...args) => camGame.flash(...args);
           cam.fade = (...args) => camGame.fade(...args);
