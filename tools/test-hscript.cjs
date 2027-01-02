@@ -182,3 +182,15 @@ test('keeps generic FlxCamera background layers behind characters and HUD', () =
   assert.match(gameSrc, /FlxCamera:\s*function\s*\(\)\s*\{[\s\S]{0,80}cam\._hudCamera = false;/);
   assert.match(gameSrc, /HudCamera:\s*function\s*\(\)\s*\{[\s\S]{0,60}_hudCamera:\s*true/);
 });
+
+test('publicNames shares both public and static top-level declarations across scripts', () => {
+  const src = `
+    public var sharedA = 1;
+    static var sharedB = 2;
+    public static var sharedC = 3;
+    static function sharedFn(x) { return x + 1; }
+    var privateLocal = 9;
+  `;
+  const names = FangHScript.publicNames(src);
+  assert.deepEqual(names, ['sharedA', 'sharedB', 'sharedC', 'sharedFn']);
+});

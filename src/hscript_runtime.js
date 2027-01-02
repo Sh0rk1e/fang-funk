@@ -941,9 +941,9 @@
       const t = tokens[i];
       if (t.v === '{') depth++;
       else if (t.v === '}') depth--;
-      else if (depth === 0 && t.v === 'public') {
+      else if (depth === 0 && (t.v === 'public' || t.v === 'static')) {
         let j = i + 1;
-        while (['static', 'inline', 'override'].includes(tokens[j]?.v)) j++;
+        while (['public', 'static', 'inline', 'override'].includes(tokens[j]?.v)) j++;
         if (['var', 'function'].includes(tokens[j]?.v) && tokens[j + 1]?.t === 'id') names.push(tokens[j + 1].v);
       }
     }

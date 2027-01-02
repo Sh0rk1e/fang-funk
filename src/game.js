@@ -2892,8 +2892,20 @@
         importScript() {},
         executeEvent(ev) {
           if (!ev || !ev.name) return;
-          if (ev.name === 'Cinematic Bars') {
-            self._executePsychEvent({ name: 'Codename FX', value1: 'bars', value2: JSON.stringify({ value: Number(ev.params?.[1]) || 0, durSec: 0.35 }) });
+          const evName = String(ev.name);
+          const params = Array.isArray(ev.params) ? ev.params.slice() : [];
+          self._executePsychEvent({
+            name: 'Codename Custom Event',
+            value1: '',
+            value2: '',
+            codenameEvent: { name: evName, time: Number(ev.time) || 0, params },
+          });
+          if (evName.toLowerCase() === 'cinematic bars') {
+            self._executePsychEvent({
+              name: 'Codename FX',
+              value1: 'bars',
+              value2: JSON.stringify({ value: Number(params[1]) || 0, durSec: 0.35 }),
+            });
           }
         },
         strumLines: { members: [] },
