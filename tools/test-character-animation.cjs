@@ -44,3 +44,17 @@ test('repeated notes restart a loop continuation', () => {
   assert.equal(sprite.anim, 'singUP');
   assert.equal(sprite.frameIdx, 0);
 });
+
+test('pose timers and sprite updates scale with playbackRate instead of fixed 1.4x decay', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const gameSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'game.js'), 'utf8');
+  assert.match(gameSrc, /const animRate = this\.mode === 'playing' \? \(this\.modifiers\.playbackRate \|\| 1\.0\) : 1\.0;/);
+  assert.match(gameSrc, /this\.playerPoseTimer = Math\.max\(0, this\.playerPoseTimer - dt \* animRate\);/);
+  assert.match(gameSrc, /this\.oppPoseTimer = Math\.max\(0, this\.oppPoseTimer - dt \* animRate\);/);
+  assert.match(gameSrc, /this\.gfPoseTimer = Math\.max\(0, this\.gfPoseTimer - dt \* animRate\);/);
+  assert.match(gameSrc, /this\.song\.playerSprite\.update\(dt \* animRate\);/);
+  assert.match(gameSrc, /this\.song\.oppSprite\.update\(dt \* animRate\);/);
+  assert.match(gameSrc, /this\.song\.gfSprite\.update\(dt \* animRate\);/);
+  assert.doesNotMatch(gameSrc, /playerPoseTimer - dt \* 1\.4/);
+});

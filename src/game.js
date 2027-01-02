@@ -855,7 +855,8 @@
       const psychSing = ['singLEFT', 'singDOWN', 'singUP', 'singRIGHT'];
       const altSuf = event.animSuffix || (note.altAnim ? '-alt' : '');
       this.playerPose = poses[note.lane];
-      const plySingSec = ((this.song.playerSprite?.atlas?.singDuration || 4.0) * (60 / (this.liveBpmOverride || this.song.bpm))) * 0.25;
+      const plyBpm = this._tempoPosition?.(this._getEffectiveTimeMs())?.bpm || this.liveBpmOverride || this.song.bpm;
+      const plySingSec = ((this.song.playerSprite?.atlas?.singDuration || 4.0) * (60 / plyBpm)) * 0.25;
       this.playerPoseTimer = Math.max(0.5, plySingSec);
 
       if (!event.animCancelled && !note.noAnim && !this.customNoteNoAnim.has(note.fnfNoteType)) {
@@ -1110,10 +1111,11 @@
       }
       this._cnFollowWritten = false;
       if (this._cnFollowBase) this._cnFollowPoint = { ...this._cnFollowBase };
+      const animRate = this.mode === 'playing' ? (this.modifiers.playbackRate || 1.0) : 1.0;
       this.beatPulse = Math.max(0, this.beatPulse - dt * 3.8);
-      this.playerPoseTimer = Math.max(0, this.playerPoseTimer - dt * 1.4);
-      this.oppPoseTimer = Math.max(0, this.oppPoseTimer - dt * 1.4);
-      this.gfPoseTimer = Math.max(0, this.gfPoseTimer - dt * 1.4);
+      this.playerPoseTimer = Math.max(0, this.playerPoseTimer - dt * animRate);
+      this.oppPoseTimer = Math.max(0, this.oppPoseTimer - dt * animRate);
+      this.gfPoseTimer = Math.max(0, this.gfPoseTimer - dt * animRate);
       this.screenShake = Math.max(0, this.screenShake - dt * 22);
       this.camZoomBoost *= Math.pow(0.95, dt * 60);
       this.hudZoomBoost *= Math.pow(0.95, dt * 60);
@@ -1217,7 +1219,7 @@
       if (beatIdx !== this.lastDanceBeatIndex && songTime >= 0) {
         this.lastDanceBeatIndex = beatIdx;
         // Characters dance on even beats unless they use danceLeft/danceRight pairs
-        if (this.song.gfSprite && this.gfPoseTimer <= 0.05) {
+        if (this.song.gfSprite && this.gfPoseTimer <= 0) {
           const usesPairs = this.song.gfSprite.usesDancePairs ? this.song.gfSprite.usesDancePairs() : false;
           const interval = usesPairs ? Math.max(1, this.gfSpeed) : Math.max(2, this.gfSpeed * 2);
           if (beatIdx % interval === 0) {
@@ -1225,15 +1227,15 @@
             this.song.gfSprite.dance(this.gfDanceLeft);
           }
         }
-        if (this.song.playerSprite && this.playerPoseTimer <= 0.05 && beatIdx % 2 === 0) {
+        if (this.song.playerSprite && this.playerPoseTimer <= 0 && beatIdx % 2 === 0) {
           this.song.playerSprite.dance(beatIdx % 4 === 0);
         }
-        if (this.song.oppSprite && this.oppPoseTimer <= 0.05 && beatIdx % 2 === 0) {
+        if (this.song.oppSprite && this.oppPoseTimer <= 0 && beatIdx % 2 === 0) {
           this.song.oppSprite.dance(beatIdx % 4 === 0);
         }
         if (Array.isArray(this.song.extraSprites)) {
           for (const ex of this.song.extraSprites) {
-            if (ex.sprite && ex.poseTimer <= 0.05) ex.sprite.dance(beatIdx % 4 === 0);
+            if (ex.sprite && ex.poseTimer <= 0) ex.sprite.dance(beatIdx % 4 === 0);
           }
         }
         this.luaSprites.forEach((sp) => {
@@ -1289,8 +1291,8 @@
       this._updateCodenameTimers(dt);
       if (Array.isArray(this.song.extraSprites)) {
         for (const ex of this.song.extraSprites) {
-          if (ex.poseTimer > 0) ex.poseTimer = Math.max(0, ex.poseTimer - dt);
-          if (ex.sprite) ex.sprite.update(dt);
+          if (ex.poseTimer > 0) ex.poseTimer = Math.max(0, ex.poseTimer - dt * animRate);
+          if (ex.sprite) ex.sprite.update(dt * animRate);
         }
       }
       this._luaCallAll('onUpdate', dt);
@@ -1335,15 +1337,15 @@
         }
       }
 
-      // Advance custom FNF Sparrow sprite animations (no longer forcibly resets idle!)
+      // Advance custom FNF Sparrow sprite animations in sync with playback rate
       if (this.song.playerSprite) {
-        this.song.playerSprite.update(dt);
+        this.song.playerSprite.update(dt * animRate);
       }
       if (this.song.oppSprite) {
-        this.song.oppSprite.update(dt);
+        this.song.oppSprite.update(dt * animRate);
       }
       if (this.song.gfSprite) {
-        this.song.gfSprite.update(dt);
+        this.song.gfSprite.update(dt * animRate);
       }
 
       if (this.feverActive) {
