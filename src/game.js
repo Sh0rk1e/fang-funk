@@ -1683,7 +1683,7 @@
         for (const key of rt.publicKeys) {
           if (Object.prototype.hasOwnProperty.call(state, key) && state[key] !== live[key]) this._cnPublic[key] = state[key];
         }
-        for (const key of ['camHUD2', 'whitebg', 'introLength', 'doIconBop',
+        for (const key of ['introLength', 'doIconBop',
           'defaultCamZoom', 'defaultHudZoom', 'camZoomingInterval', 'camZoomingStrength',
           'strumLineDadZoom', 'strumLineBfZoom', 'strumLineGfZoom', 'forceInstantCamZoom']) {
           if (state[key] != null && state[key] !== live[key]) this._cnShared[key] = state[key];
@@ -1695,7 +1695,7 @@
     _initCodenameHScript() {
       this.hxRuntimes = [];
       this._cnShared = {
-        camHUD2: null, whitebg: null, startedCountdown: true, introLength: 0, doIconBop: true,
+        startedCountdown: true, introLength: 0, doIconBop: true,
         defaultCamZoom: this.song.stageData?.defaultZoom ?? 1, defaultHudZoom: 1,
         camZoomingInterval: 4, camZoomingStrength: 1,
         strumLineDadZoom: 0, strumLineBfZoom: 0, strumLineGfZoom: 0, forceInstantCamZoom: false,
@@ -2699,7 +2699,7 @@
           get flashingLights() { return self.settings.flashingLights !== false; },
         },
         downscroll: Boolean(self.settings.downscroll), introLength: 0, doIconBop: true,
-        startedCountdown: true, camHUD2: null, whitebg: null,
+        startedCountdown: true,
         defaultHudZoom: this._cnShared.defaultHudZoom,
         camZoomingInterval: this._cnShared.camZoomingInterval,
         camZoomingStrength: this._cnShared.camZoomingStrength,
@@ -2849,9 +2849,6 @@
           };
           return grp;
         },
-        snowShader: { BRIGHT: 1, snowMeltRect: [], STARTING_LAYERS: 1, LAYERS: 1, flipY: false, cameraPosition: [0, 0] },
-        snowShader2: { BRIGHT: 1, snowMeltRect: [], STARTING_LAYERS: 1, LAYERS: 1, flipY: false, cameraPosition: [0, 0] },
-        snowSpeed: 1,
         insert(idx, obj) {
           if (!obj) return obj;
           const targetOrder = Number.isFinite(Number(idx)) ? Number(idx) : 0;
@@ -2947,7 +2944,6 @@
             return { onComplete(callback) { pending.then(value => { if (typeof callback === 'function') callback(value); }); return this; } };
           },
         },
-        healthframe: makeDummy(), healthfill: makeDummy(),
         iconP1: Object.assign(makeDummy(), { width: 150, height: 150, defaultScale: 1, health: 1, iconColor: 0xffffff }),
         iconP2: Object.assign(makeDummy(), { width: 150, height: 150, defaultScale: 1, health: 0, iconColor: 0xffffff }),
         scoreTxt: makeDummy(), missesTxt: makeDummy(), accuracyTxt: makeDummy(),
@@ -2957,7 +2953,7 @@
       };
 
       api.hudElements = [
-        api.healthframe, api.healthfill, api.iconP1, api.iconP2, api.healthBar,
+        api.iconP1, api.iconP2, api.healthBar,
         api.healthBarBG, api.scoreTxt, api.missesTxt, api.accuracyTxt,
       ];
       api.PlayState.daPixelZoom = 6;
@@ -3072,10 +3068,6 @@
         },
         camFollow,
       };
-      Object.defineProperty(api.game, 'camHUD2', {
-        get: () => self._cnShared.camHUD2,
-        set: value => { self._cnShared.camHUD2 = value; },
-      });
       api.PlayState.instance = api.game;
 
       // Expose every Codename stage layer sprite directly by its XML name
@@ -3152,7 +3144,7 @@
           for (const key of rt.publicKeys) {
             if (Object.prototype.hasOwnProperty.call(state, key) && state[key] !== shared[key]) this._cnPublic[key] = state[key];
           }
-          for (const key of ['camHUD2', 'whitebg', 'introLength', 'doIconBop',
+          for (const key of ['introLength', 'doIconBop',
             'defaultCamZoom', 'defaultHudZoom', 'camZoomingInterval', 'camZoomingStrength',
             'strumLineDadZoom', 'strumLineBfZoom', 'strumLineGfZoom', 'forceInstantCamZoom']) {
             const value = state[key];

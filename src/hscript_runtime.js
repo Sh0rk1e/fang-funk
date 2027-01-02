@@ -1006,7 +1006,7 @@
     const scopeVals = scopeKeys.map((k) => api[k]);
     const syncKeys = scopeKeys.filter(k => ['health', 'songScore', 'accuracy', 'misses', 'combo', 'maxHealth', 'curCameraTarget',
       'accuracyPressedNotes', 'validScore', 'hits', 'endingSong', 'canPause',
-      'curStep', 'curBeat', 'curSection', 'curBpm', 'curSelected', 'camHUD2', 'whitebg', 'startedCountdown', 'introLength', 'doIconBop',
+      'curStep', 'curBeat', 'curSection', 'curBpm', 'curSelected', 'startedCountdown', 'introLength', 'doIconBop',
       'defaultCamZoom', 'defaultHudZoom', 'camZoomingInterval', 'camZoomingStrength',
       'strumLineDadZoom', 'strumLineBfZoom', 'strumLineGfZoom', 'forceInstantCamZoom'].includes(k) || externalNames.includes(k));
     const exportCode = [...ownNames].filter(k => /^[A-Za-z_$][\w$]*$/.test(k))
